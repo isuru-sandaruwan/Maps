@@ -1,0 +1,99 @@
+import 'dart:convert';
+
+import 'package:flutter/foundation.dart';
+import 'package:material_ui/material_ui.dart' show ThemeMode;
+import 'package:shared_preferences/shared_preferences.dart';
+
+import '../models/place.dart';
+
+/// What the person keeps on this phone: saved places, Home, Work, recent
+/// places and map settings. Nothing here leaves the phone.
+class Library extends ChangeNotifier {
+  Library(this._prefs) {
+    _saved = _readList('saved');
+    _recent = _readList('recent');
+    _home = _readList('home').firstOrNull;
+    _work = _readList('work').firstOrNull;
+  }
+
+  final SharedPreferences _prefs;
+  static const _maxRecent = 20;
+
+  late List<Place> _saved;
+  late List<Place> _recent;
+  Place? _home;
+  Place? _work;
+
+  List<Place> get saved => List.unmodifiable(_saved);
+  List<Place> get recent => List.unmodifiable(_recent);
+  Place? get home => _home;
+  Place? get work => _work;
+
+  bool isSaved(Place place) => _saved.any((p) => p.id == place.id);
+
+  void toggleSaved(Place place) {
+    if (isSaved(place)) {
+      _saved.removeWhere((p) => p.id == place.id);
+    } else {
+      _saved.insert(0, place);
+    }
+    _write('saved', _saved);
+  }
+
+  void addRecent(Place place) {
+    _recent
+      ..removeWhere((p) => p.id == place.id)
+      ..insert(0, place);
+    if (_recent.length > _maxRecent) _recent.length = _maxRecent;
+    _write('recent', _recent);
+  }
+
+  void clearRecent() {
+    _recent.clear();
+    _write('recent', _recent);
+  }
+
+  void setHome(Place? place) {
+    _home = place;
+    _write('home', [?place]);
+  }
+
+  void setWork(Place? place) {
+    _work = place;
+    _write('work', [?place]);
+  }
+
+  ThemeMode get themeMode =>
+      ThemeMode.values.asNameMap()[_prefs.getString('theme')] ??
+      ThemeMode.system;
+  set themeMode(ThemeMode mode) {
+    _prefs.setString('theme', mode.name);
+    notifyListeners();
+  }
+
+  bool get buildings3d => _prefs.getBool('buildings3d') ?? true;
+  set buildings3d(bool on) {
+    _prefs.setBool('buildings3d', on);
+    notifyListeners();
+  }
+
+  bool get showPlaces => _prefs.getBool('showPlaces') ?? true;
+  set showPlaces(bool on) {
+    _prefs.setBool('showPlaces', on);
+    notifyListeners();
+  }
+
+  List<Place> _readList(String key) {
+    try {
+      final list = jsonDecode(_prefs.getString(key) ?? '[]') as List;
+      return [for (final p in list) Place.fromJson(p as Map<String, dynamic>)];
+    } on Object {
+      return []; // Unreadable data must not stop the app from opening.
+    }
+  }
+
+  void _write(String key, List<Place> places) {
+    _prefs.setString(key, jsonEncode(places));
+    notifyListeners();
+  }
+}
