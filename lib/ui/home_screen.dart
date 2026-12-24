@@ -3,16 +3,23 @@ import 'dart:math';
 
 import 'package:geolocator/geolocator.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:wakelock_plus/wakelock_plus.dart';
 
 import '../config.dart';
 import '../map_style.dart';
 import '../models/category.dart';
 import '../models/place.dart';
+import '../models/trip_route.dart';
 import '../services/google_maps.dart';
 import '../services/library.dart';
+import '../services/navigation_session.dart';
 import '../services/place_service.dart';
+import '../services/route_service.dart';
+import '../services/route_tracker.dart';
+import '../services/trip_planner.dart';
 import 'map_view.dart';
 import 'me_page.dart';
+import 'navigation_view.dart';
 import 'open_link.dart';
 import 'place_details.dart';
 import 'routes_page.dart';
@@ -28,11 +35,17 @@ class HomeScreen extends StatefulWidget {
     super.key,
     required this.library,
     required this.places,
+    required this.routes,
+    required this.fixes,
+    this.speaker,
     this.showMap = true,
   });
 
   final Library library;
   final PlaceService places;
+  final RouteService routes;
+  final Stream<Fix> Function() fixes;
+  final Speaker? speaker;
   final bool showMap;
 
   @override
@@ -40,7 +53,7 @@ class HomeScreen extends StatefulWidget {
 }
 
 class _HomeScreenState extends State<HomeScreen> {
-  static const _low = 0.2, _middle = 0.4, _high = 0.88;
+  static const _low = 0.2, _middle = 0.4, _routes = 0.5, _high = 0.88;
 
   final _map = GlobalKey<MapViewState>();
   final _sheet = DraggableScrollableController();
@@ -58,9 +71,20 @@ class _HomeScreenState extends State<HomeScreen> {
 
   bool _showLocation = false;
   bool _tilted = false;
-  ({double latitude, double longitude})? _me;
+  GeoPoint? _me;
 
-  ({double latitude, double longitude}) get _centre =>
+  late final _planner = TripPlanner(widget.routes, locate: _locate)
+    ..addListener(_onPlan);
+  late final Speaker _speaker = widget.speaker ?? PhoneSpeaker();
+  List<TripRoute> _shownRoutes = const [];
+  NavigationSession? _trip;
+  bool _following = true;
+  bool _tripTilted = true;
+
+  /// The whole route is on the screen, flat, until the map moves on.
+  bool _overview = false;
+
+  GeoPoint get _centre =>
       _map.currentState?.centre ??
       (latitude: Config.startLatitude, longitude: Config.startLongitude);
 
@@ -72,6 +96,8 @@ class _HomeScreenState extends State<HomeScreen> {
 
   @override
   void dispose() {
+    _trip?.dispose();
+    _planner.dispose();
     _sheet.dispose();
     _sheetSize.dispose();
     super.dispose();
@@ -94,6 +120,14 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Future<void> _goToMe() async {
+    final me = await _locate();
+    if (me != null) {
+      await _map.currentState?.moveTo(me.latitude, me.longitude, zoom: 16);
+    }
+  }
+
+  /// Where the phone is. Returns null after saying why it isn't known.
+  Future<GeoPoint?> _locate() async {
     try {
       var permission = await Geolocator.checkPermission();
       if (permission == LocationPermission.denied) {
@@ -107,11 +141,11 @@ class _HomeScreenState extends State<HomeScreen> {
             onPressed: Geolocator.openAppSettings,
           ),
         );
-        return;
+        return null;
       }
       if (permission == LocationPermission.denied) {
         _say('Allow location to see where you are on the map.');
-        return;
+        return null;
       }
       if (!await Geolocator.isLocationServiceEnabled()) {
         _say(
@@ -121,29 +155,24 @@ class _HomeScreenState extends State<HomeScreen> {
             onPressed: Geolocator.openLocationSettings,
           ),
         );
-        return;
+        return null;
       }
-      if (!mounted) return;
+      if (!mounted) return null;
       setState(() => _showLocation = true);
       final position =
-          await Geolocator.getLastKnownPosition() ??
           await Geolocator.getCurrentPosition(
             locationSettings: const LocationSettings(
-              timeLimit: Duration(seconds: 20),
+              timeLimit: Duration(seconds: 15),
             ),
+          ).catchError(
+            (Object _) => Geolocator.getLastKnownPosition().then((p) => p!),
           );
-      if (!mounted) return;
-      setState(
-        () =>
-            _me = (latitude: position.latitude, longitude: position.longitude),
-      );
-      await _map.currentState?.moveTo(
-        position.latitude,
-        position.longitude,
-        zoom: 16,
-      );
-    } on Exception {
+      final me = (latitude: position.latitude, longitude: position.longitude);
+      if (mounted) setState(() => _me = me);
+      return me;
+    } on Object {
       _say('Your location could not be found. Try again outdoors.');
+      return null;
     }
   }
 
@@ -305,6 +334,161 @@ class _HomeScreenState extends State<HomeScreen> {
   void _chooseFor(String label, ValueChanged<Place> set) =>
       unawaited(_choosePlace('Search for your $label address', set));
 
+  // Trips -------------------------------------------------------------------
+
+  void _navigateTo(Place place) {
+    _setTab(_Tab.routes);
+    unawaited(_planner.plan(to: place));
+  }
+
+  /// Shows newly found routes on the map.
+  void _onPlan() {
+    if (!mounted) return;
+    setState(() {});
+    if (identical(_planner.routes, _shownRoutes)) return;
+    _shownRoutes = _planner.routes;
+    if (_shownRoutes.isEmpty) return;
+    _setSheet(_routes);
+    final height = MediaQuery.sizeOf(context).height * _routes;
+    unawaited(
+      _map.currentState?.fitPoints([
+        for (final route in _shownRoutes) ...route.points,
+      ], height),
+    );
+  }
+
+  /// The part of the map above the arrow, as a share of its height.
+  static const _arrowAt = 0.62;
+
+  void _startTrip() {
+    final route = _planner.route, to = _planner.destination;
+    if (route == null || to == null) return;
+    final trip = NavigationSession(
+      route: route,
+      destination: to,
+      mode: _planner.mode,
+      avoidTolls: _planner.avoidTolls,
+      avoidHighways: _planner.avoidHighways,
+      service: widget.routes,
+      speaker: _speaker,
+      fixes: widget.fixes(),
+    )..addListener(_onTrip);
+    setState(() {
+      _trip = trip;
+      _following = true;
+      _overview = false;
+    });
+    if (widget.showMap) unawaited(_keepScreenOn(true));
+    _follow();
+  }
+
+  Future<void> _keepScreenOn(bool on) async {
+    try {
+      await WakelockPlus.toggle(enable: on);
+    } on Object catch (e) {
+      debugPrint('Screen may turn off: $e'); // Navigation still works.
+    }
+  }
+
+  void _onTrip() {
+    if (!mounted || _trip == null) return;
+    setState(() {});
+    if (_following) _follow();
+  }
+
+  void _follow() {
+    final trip = _trip, map = _map.currentState;
+    if (trip == null || map == null) return;
+    final points = trip.route.points;
+    final progress = trip.progress;
+    final toStep = progress?.toStep ?? double.infinity;
+    final zoom = !trip.mode.isMotor || toStep < 150
+        ? 17.5
+        : trip.speed > 20
+        ? 15.5
+        : 16.7;
+    // The arrow stands low on the screen, to show more of the road ahead.
+    final height = MediaQuery.sizeOf(context).height;
+    unawaited(map.setTopPadding(height * (2 * _arrowAt - 1)));
+    unawaited(
+      map.follow(
+        progress?.point ?? points.first,
+        bearing: progress?.bearing ?? bearingBetween(points[0], points[1]),
+        zoom: zoom,
+        tilted: _tripTilted,
+      ),
+    );
+  }
+
+  void _setFollowing(bool following) {
+    if (_trip == null || _following == following) return;
+    setState(() {
+      _following = following;
+      if (following) _overview = false;
+    });
+    if (following) _follow();
+  }
+
+  Future<void> _showWholeRoute() async {
+    final trip = _trip, map = _map.currentState;
+    if (trip == null) return;
+    setState(() {
+      _following = false;
+      _overview = true;
+    });
+    await map?.setTopPadding(0);
+    await map?.flatten();
+    await map?.fitPoints(
+      trip.route.points.skip(trip.progress?.segment ?? 0).toList(),
+      NavigationView.panelHeight,
+      top: 210,
+      right: 90, // Clear of the buttons.
+    );
+  }
+
+  Future<void> _endTrip() async {
+    final trip = _trip;
+    if (trip == null) return;
+    final arrived = trip.arrived;
+    final at = trip.progress?.point;
+    setState(() {
+      _trip = null;
+      _tilted = false;
+      if (at != null) _me = at;
+    });
+    trip.dispose();
+    if (widget.showMap) unawaited(_keepScreenOn(false));
+    if (arrived) {
+      _planner.clear();
+      _setTab(_Tab.explore);
+    }
+    final map = _map.currentState;
+    await map?.setTopPadding(0);
+    await map?.flatten();
+  }
+
+  /// The Back button is easy to press by accident while driving, so ask.
+  Future<void> _confirmEndTrip() async {
+    if (_trip?.arrived ?? true) return _endTrip();
+    final end = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('End navigation?'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Keep going'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('End'),
+          ),
+        ],
+      ),
+    );
+    if (end ?? false) await _endTrip();
+  }
+
   void _setTab(_Tab tab) {
     _request++;
     setState(() {
@@ -315,7 +499,9 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   void _back() {
-    if (_selected != null) {
+    if (_trip != null) {
+      unawaited(_confirmEndTrip());
+    } else if (_selected != null) {
       _closePlace();
     } else if (_tab != _Tab.explore) {
       _setTab(_Tab.explore);
@@ -330,14 +516,20 @@ class _HomeScreenState extends State<HomeScreen> {
   Widget build(BuildContext context) {
     final night = Theme.of(context).brightness == Brightness.dark;
     final library = widget.library;
+    final trip = _trip, progress = trip?.progress;
+    final planning = _tab == _Tab.routes && _selected == null;
     return PopScope(
-      canPop: _selected == null && _category == null && _tab == _Tab.explore,
+      canPop:
+          _trip == null &&
+          _selected == null &&
+          _category == null &&
+          _tab == _Tab.explore,
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop) _back();
       },
       child: Scaffold(
         resizeToAvoidBottomInset: false,
-        bottomNavigationBar: _tabs(),
+        bottomNavigationBar: trip == null ? _tabs() : null,
         body: LayoutBuilder(
           builder: (context, box) => Stack(
             children: [
@@ -351,66 +543,133 @@ class _HomeScreenState extends State<HomeScreen> {
                           showPlaces: library.showPlaces,
                         ),
                         showPlaces: library.showPlaces,
-                        showLocation: _showLocation,
-                        results: _results,
+                        showLocation: _showLocation && trip == null,
+                        results: trip == null && !planning
+                            ? _results
+                            : const [],
                         resultColor: _category?.color ?? accentBlue,
-                        selected: _selected,
-                        onPlaceTap: _openPlace,
-                        onEmptyTap: _closePlace,
-                        onLongPress: _dropPin,
+                        selected:
+                            trip?.destination ??
+                            (planning ? _planner.destination : _selected),
+                        routes: trip != null
+                            ? _tripRoutes(trip)
+                            : planning
+                            ? _planner.routes
+                            : const [],
+                        selectedRoute: trip == null ? _planner.selected : 0,
+                        travelled: progress == null || progress.offRoute
+                            ? null
+                            : (
+                                segment: progress.segment,
+                                point: progress.point,
+                              ),
+                        vehicle: trip == null || _following || progress == null
+                            ? null
+                            : (
+                                point: progress.point,
+                                bearing: progress.bearing,
+                              ),
+                        showCompass: trip == null,
+                        onGesture: () => _setFollowing(false),
+                        onPlaceTap: (place) {
+                          if (_trip == null) _openPlace(place);
+                        },
+                        onEmptyTap: () {
+                          if (_trip == null && _selected != null) _closePlace();
+                        },
+                        onLongPress: (latitude, longitude) {
+                          if (_trip == null) _dropPin(latitude, longitude);
+                        },
                         onLocation: (latitude, longitude) =>
                             _me = (latitude: latitude, longitude: longitude),
                       )
                     : const SizedBox(),
               ),
-              Positioned(
-                top: MediaQuery.paddingOf(context).top + 12,
-                right: 14,
-                child: Column(
-                  children: [
-                    MapButton(
-                      icon: Icons.layers_outlined,
-                      tooltip: 'Map layers',
-                      onPressed: _showLayers,
-                    ),
-                    const SizedBox(height: 10),
-                    MapButton(
-                      icon: Icons.traffic,
-                      tooltip: 'Live traffic in Google Maps',
-                      onPressed: () => openLink(
-                        context,
-                        GoogleMapsLink.traffic(
-                          _centre.latitude,
-                          _centre.longitude,
-                          _map.currentState?.zoom ?? 13,
+              if (trip != null && _following && widget.showMap)
+                Positioned(
+                  left: box.maxWidth / 2 - VehicleArrow.size / 2,
+                  top: box.maxHeight * _arrowAt - VehicleArrow.size / 2,
+                  child: const VehicleArrow(),
+                ),
+              if (trip != null)
+                Positioned.fill(
+                  child: NavigationView(
+                    session: trip,
+                    following: _following,
+                    tilted: _tripTilted && !_overview,
+                    onFollow: () => _setFollowing(true),
+                    onOverview: _showWholeRoute,
+                    onTilt: () {
+                      setState(() {
+                        _tripTilted = _overview || !_tripTilted;
+                        _overview = false;
+                      });
+                      if (_following) {
+                        _follow();
+                      } else {
+                        _map.currentState?.setTilted(_tripTilted);
+                      }
+                    },
+                    onExit: _endTrip,
+                  ),
+                )
+              else ...[
+                Positioned(
+                  top: MediaQuery.paddingOf(context).top + 12,
+                  right: 14,
+                  child: Column(
+                    children: [
+                      MapButton(
+                        icon: Icons.layers_outlined,
+                        tooltip: 'Map layers',
+                        onPressed: _showLayers,
+                      ),
+                      const SizedBox(height: 10),
+                      MapButton(
+                        icon: Icons.traffic,
+                        tooltip: 'Live traffic in Google Maps',
+                        onPressed: () => openLink(
+                          context,
+                          GoogleMapsLink.traffic(
+                            _centre.latitude,
+                            _centre.longitude,
+                            _map.currentState?.zoom ?? 13,
+                          ),
                         ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
-              ),
-              _aboveSheet(box.maxHeight),
-              NotificationListener<DraggableScrollableNotification>(
-                onNotification: (n) {
-                  _sheetSize.value = n.extent;
-                  return false;
-                },
-                child: DraggableScrollableSheet(
-                  controller: _sheet,
-                  initialChildSize: _middle,
-                  minChildSize: _low,
-                  maxChildSize: _high,
-                  snap: true,
-                  snapSizes: const [_middle],
-                  builder: _panel,
+                _aboveSheet(box.maxHeight),
+                NotificationListener<DraggableScrollableNotification>(
+                  onNotification: (n) {
+                    _sheetSize.value = n.extent;
+                    return false;
+                  },
+                  child: DraggableScrollableSheet(
+                    controller: _sheet,
+                    initialChildSize: _middle,
+                    minChildSize: _low,
+                    maxChildSize: _high,
+                    snap: true,
+                    snapSizes: const [_middle, _routes],
+                    builder: _panel,
+                  ),
                 ),
-              ),
+              ],
             ],
           ),
         ),
       ),
     );
   }
+
+  // The map redraws its routes only when it gets another list.
+  List<TripRoute> _drawn = const [];
+  List<TripRoute> _tripRoutes(NavigationSession trip) =>
+      identical(_drawn.firstOrNull, trip.route)
+      ? _drawn
+      : _drawn = [trip.route];
 
   /// The location and 3D buttons and the data credit, which ride on top of
   /// the panel until it covers most of the map.
@@ -425,28 +684,8 @@ class _HomeScreenState extends State<HomeScreen> {
     child: Row(
       crossAxisAlignment: CrossAxisAlignment.end,
       children: [
-        Expanded(
-          child: Align(
-            alignment: Alignment.bottomLeft,
-            child: GestureDetector(
-              onTap: () => openLink(
-                context,
-                Uri.parse('https://www.openstreetmap.org/copyright'),
-              ),
-              child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                decoration: BoxDecoration(
-                  color: Theme.of(context).colorScheme.surface
-                      .withValues(alpha: 0.75),
-                  borderRadius: BorderRadius.circular(6),
-                ),
-                child: const Text(
-                  '© OpenStreetMap, OpenMapTiles',
-                  style: TextStyle(fontSize: 10),
-                ),
-              ),
-            ),
-          ),
+        const Expanded(
+          child: Align(alignment: Alignment.bottomLeft, child: MapCredit()),
         ),
         const SizedBox(width: 12),
         Column(
@@ -514,6 +753,7 @@ class _HomeScreenState extends State<HomeScreen> {
         library: widget.library,
         loading: _loadingDetails,
         onClose: _closePlace,
+        onNavigate: () => _navigateTo(place),
         distance: me == null
             ? null
             : place.distanceTo(me.latitude, me.longitude),
@@ -526,6 +766,8 @@ class _HomeScreenState extends State<HomeScreen> {
         onChoose: _chooseFor,
       ),
       _Tab.routes => RoutesPage(
+        planner: _planner,
+        onStart: _startTrip,
         library: widget.library,
         onChoose: (set) => _choosePlace('Where do you want to go?', set),
       ),

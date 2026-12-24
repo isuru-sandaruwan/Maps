@@ -9,6 +9,7 @@ import 'package:material_ui/material_ui.dart';
 import '../config.dart';
 import '../map_style.dart';
 import '../models/place.dart';
+import '../models/trip_route.dart';
 import 'theme.dart';
 
 /// The map, with the result dots and the pin of the selected place on it.
@@ -25,6 +26,12 @@ class MapView extends StatefulWidget {
     required this.onEmptyTap,
     required this.onLongPress,
     required this.onLocation,
+    required this.onGesture,
+    this.routes = const [],
+    this.selectedRoute = 0,
+    this.travelled,
+    this.vehicle,
+    this.showCompass = true,
   });
 
   final String style;
@@ -40,12 +47,29 @@ class MapView extends StatefulWidget {
   final void Function(double latitude, double longitude) onLongPress;
   final void Function(double latitude, double longitude) onLocation;
 
+  /// Called when the person moves the map by hand.
+  final VoidCallback onGesture;
+  final bool showCompass;
+
+  /// Routes to draw, with [selectedRoute] standing out.
+  final List<TripRoute> routes;
+  final int selectedRoute;
+
+  /// How far along the selected route the trip is, drawn in grey behind.
+  final ({int segment, GeoPoint point})? travelled;
+
+  /// The arrow on the map while the camera isn't following it.
+  final ({GeoPoint point, double bearing})? vehicle;
+
   @override
   State<MapView> createState() => MapViewState();
 }
 
 class MapViewState extends State<MapView> {
   static const _results = 'results', _selected = 'selected', _pin = 'pin';
+  static const _otherRoutes = 'route-others', _route = 'route';
+  static const _passed = 'route-passed', _chevron = 'chevron';
+  static const _vehicle = 'vehicle';
 
   MapLibreMapController? _map;
   bool _styleReady = false;
@@ -69,18 +93,61 @@ class MapViewState extends State<MapView> {
     );
   }
 
+  /// Moves the camera to [point] over about a second, which joins up with the
+  /// next position from the phone into one smooth movement.
+  Future<void> follow(
+    GeoPoint point, {
+    required double bearing,
+    required double zoom,
+    required bool tilted,
+  }) async {
+    await _map?.easeCamera(
+      CameraUpdate.newCameraPosition(
+        CameraPosition(
+          target: LatLng(point.latitude, point.longitude),
+          bearing: bearing,
+          zoom: zoom,
+          tilt: tilted ? 55 : 0,
+        ),
+      ),
+      duration: const Duration(milliseconds: 1000),
+      interpolation: CameraAnimationInterpolation.linear,
+    );
+  }
+
+  /// Leaves out [top] logical pixels, which moves the centre down.
+  Future<void> setTopPadding(double top) async => _map?.setPadding(top: top);
+
+  /// Flat and facing north, like a paper map. This is a jump, because an
+  /// animation would be cut short by the camera move that follows it.
+  Future<void> flatten() async {
+    await _map?.moveCamera(CameraUpdate.tiltTo(0));
+    await _map?.moveCamera(CameraUpdate.bearingTo(0));
+  }
+
   Future<void> setTilted(bool tilted) async {
     await _map?.animateCamera(CameraUpdate.tiltTo(tilted ? 55 : 0));
   }
 
   /// Zooms so that all [places] fit in the part of the map above the panel.
   Future<void> fit(List<Place> places, double panelHeight) async {
-    if (places.isEmpty) return;
     if (places.length == 1) {
       return moveTo(places.first.latitude, places.first.longitude);
     }
-    final lats = places.map((p) => p.latitude);
-    final lons = places.map((p) => p.longitude);
+    return fitPoints([
+      for (final p in places) (latitude: p.latitude, longitude: p.longitude),
+    ], panelHeight);
+  }
+
+  Future<void> fitPoints(
+    List<GeoPoint> points,
+    double panelHeight, {
+    double top = 90,
+    double right = 48,
+  }) async {
+    if (points.isEmpty) return;
+    final lats = points.map((p) => p.latitude);
+    final lons = points.map((p) => p.longitude);
     await _map?.animateCamera(
       CameraUpdate.newLatLngBounds(
         LatLngBounds(
@@ -88,8 +155,8 @@ class MapViewState extends State<MapView> {
           northeast: LatLng(lats.reduce(max), lons.reduce(max)),
         ),
         left: 48,
-        right: 48,
-        top: 90,
+        right: right,
+        top: top,
         bottom: panelHeight + 40,
       ),
     );
@@ -106,6 +173,12 @@ class MapViewState extends State<MapView> {
         oldWidget.resultColor != widget.resultColor) {
       unawaited(_updateResults());
     }
+    if (!identical(oldWidget.routes, widget.routes) ||
+        oldWidget.selectedRoute != widget.selectedRoute ||
+        oldWidget.travelled != widget.travelled) {
+      unawaited(_updateRoutes());
+    }
+    if (oldWidget.vehicle != widget.vehicle) unawaited(_updateVehicle());
     if (oldWidget.selected?.id != widget.selected?.id) {
       unawaited(_updateSelected());
     }
@@ -115,6 +188,7 @@ class MapViewState extends State<MapView> {
     final map = _map;
     if (map == null || !mounted) return;
     await map.addImage(_pin, await _drawPin(), false, 3);
+    await _addRouteLayers(map);
     await map.addGeoJsonSource(_results, _collection(widget.results));
     await map.addCircleLayer(
       _results,
@@ -142,9 +216,133 @@ class MapViewState extends State<MapView> {
     if (!mounted) return;
     _styleReady = true;
     // The widget may have changed while the layers were being added.
+    await _updateRoutes();
+    await _updateVehicle();
     await _updateResults();
     await _updateSelected();
   }
+
+  Future<void> _addRouteLayers(MapLibreMapController map) async {
+    await map.addImage(_chevron, await _drawChevron(), false, 3);
+    await map.addImage(_vehicle, await _drawVehicle(), false, 3);
+    // Below the road names, which then stay readable on the route.
+    Future<void> line(String id, String edge, String color, double width) =>
+        map.addLineLayer(
+          id.replaceAll('-edge', ''),
+          id,
+          LineLayerProperties(
+            lineColor: id.endsWith('-edge') ? edge : color,
+            lineWidth: id.endsWith('-edge') ? width + 3 : width,
+            lineCap: 'round',
+            lineJoin: 'round',
+          ),
+          belowLayerId: 'road-name',
+          enableInteraction: false,
+        );
+    for (final (source, edge, color, width) in [
+      (_otherRoutes, '#7f9fd6', '#a9c3f0', 7.0),
+      (_route, '#0f4fc4', '#2f7bff', 10.0),
+      (_passed, '#8b93a0', '#a9b0bb', 10.0),
+    ]) {
+      await map.addGeoJsonSource(source, _lines(const []));
+      await line('$source-edge', edge, color, width);
+      await line(source, edge, color, width);
+    }
+    await map.addSymbolLayer(
+      _route,
+      _chevron,
+      const SymbolLayerProperties(
+        iconImage: _chevron,
+        symbolPlacement: 'line',
+        symbolSpacing: 70,
+        iconAllowOverlap: true,
+        iconIgnorePlacement: true,
+        iconRotationAlignment: 'map',
+      ),
+      belowLayerId: 'road-name',
+      enableInteraction: false,
+    );
+    await map.addGeoJsonSource(_vehicle, _collection(const []));
+    await map.addSymbolLayer(
+      _vehicle,
+      _vehicle,
+      const SymbolLayerProperties(
+        iconImage: _vehicle,
+        iconRotate: ['get', 'bearing'],
+        iconRotationAlignment: 'map',
+        iconPitchAlignment: 'map',
+        iconAllowOverlap: true,
+        iconIgnorePlacement: true,
+      ),
+      enableInteraction: false,
+    );
+  }
+
+  Future<void> _updateRoutes() async {
+    final map = _map;
+    if (map == null) return;
+    final chosen = widget.routes.elementAtOrNull(widget.selectedRoute);
+    final done = widget.travelled;
+    await map.setGeoJsonSource(
+      _otherRoutes,
+      _lines([
+        for (final route in widget.routes)
+          if (!identical(route, chosen)) route.points,
+      ]),
+    );
+    await map.setGeoJsonSource(
+      _route,
+      _lines([
+        if (chosen != null)
+          done == null
+              ? chosen.points
+              : [done.point, ...chosen.points.skip(done.segment + 1)],
+      ]),
+    );
+    await map.setGeoJsonSource(
+      _passed,
+      _lines([
+        if (chosen != null && done != null)
+          [...chosen.points.take(done.segment + 1), done.point],
+      ]),
+    );
+  }
+
+  Future<void> _updateVehicle() async {
+    final vehicle = widget.vehicle;
+    await _map?.setGeoJsonSource(_vehicle, {
+      'type': 'FeatureCollection',
+      'features': [
+        if (vehicle != null)
+          {
+            'type': 'Feature',
+            'geometry': {
+              'type': 'Point',
+              'coordinates': [vehicle.point.longitude, vehicle.point.latitude],
+            },
+            'properties': {'bearing': vehicle.bearing},
+          },
+      ],
+    });
+  }
+
+  static Map<String, dynamic> _lines(List<List<GeoPoint>> lines) => {
+    'type': 'FeatureCollection',
+    'features': [
+      for (final line in lines)
+        if (line.length > 1)
+          {
+            'type': 'Feature',
+            'geometry': {
+              'type': 'LineString',
+              'coordinates': [
+                for (final p in line) [p.longitude, p.latitude],
+              ],
+            },
+            'properties': <String, dynamic>{},
+          },
+    ],
+  };
 
   Future<void> _updateResults() async =>
       _map?.setGeoJsonSource(_results, _collection(widget.results));
@@ -244,10 +442,40 @@ class MapViewState extends State<MapView> {
     );
   }
 
-  static Future<Uint8List> _drawPin() async {
-    const width = 108.0, height = 138.0, centre = Offset(54, 52);
+  /// A small white arrow pointing along the route.
+  static Future<Uint8List> _drawChevron() => _draw(24, 24, (canvas) {
+    canvas.drawPath(
+      Path()
+        ..moveTo(8, 5)
+        ..lineTo(16, 12)
+        ..lineTo(8, 19),
+      Paint()
+        ..color = Colors.white
+        ..style = PaintingStyle.stroke
+        ..strokeCap = StrokeCap.round
+        ..strokeJoin = StrokeJoin.round
+        ..strokeWidth = 4,
+    );
+  });
+
+  static Future<Uint8List> _drawVehicle() =>
+      _draw(180, 180, (canvas) => paintVehicle(canvas, const Size(180, 180)));
+
+  static Future<Uint8List> _draw(
+    int width,
+    int height,
+    void Function(Canvas canvas) paint,
+  ) async {
     final recorder = ui.PictureRecorder();
-    final canvas = Canvas(recorder);
+    paint(Canvas(recorder));
+    final image = await recorder.endRecording().toImage(width, height);
+    final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
+    image.dispose();
+    return bytes!.buffer.asUint8List();
+  }
+
+  static Future<Uint8List> _drawPin() => _draw(108, 138, (canvas) {
+    const centre = Offset(54, 52);
     final shape = Path()
       ..addOval(Rect.fromCircle(center: centre, radius: 42))
       ..moveTo(20, 76)
@@ -265,14 +493,7 @@ class MapViewState extends State<MapView> {
       )
       ..drawPath(shape, Paint()..color = pinRed)
       ..drawCircle(centre, 16, Paint()..color = Colors.white);
-    final image = await recorder.endRecording().toImage(
-      width.toInt(),
-      height.toInt(),
-    );
-    final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
-    image.dispose();
-    return bytes!.buffer.asUint8List();
-  }
+  });
 
   @override
   Widget build(BuildContext context) => MapLibreMap(
@@ -281,6 +502,9 @@ class MapViewState extends State<MapView> {
     trackCameraPosition: true,
     onCameraMove: (position) => _camera = position,
     onMapCreated: (map) => _map = map,
+    onCameraMoveStarted: (reason) {
+      if (reason == CameraMoveReason.gesture) widget.onGesture();
+    },
     onStyleLoadedCallback: _onStyleLoaded,
     myLocationEnabled: widget.showLocation,
     myLocationRenderMode: widget.showLocation
@@ -290,6 +514,7 @@ class MapViewState extends State<MapView> {
       location.position.latitude,
       location.position.longitude,
     ),
+    compassEnabled: widget.showCompass,
     compassViewPosition: CompassViewPosition.topLeft,
     compassViewMargins: const Point(16, 60),
     // The credit is shown by the home screen, where the panel can't cover it.
@@ -297,4 +522,41 @@ class MapViewState extends State<MapView> {
     onMapClick: _onTap,
     onMapLongClick: (_, at) => widget.onLongPress(at.latitude, at.longitude),
   );
+}
+
+/// A blue arrow in a pale circle, pointing up.
+void paintVehicle(Canvas canvas, Size size) {
+  final r = size.width / 2, centre = Offset(r, r);
+  canvas
+    ..drawCircle(centre, r, Paint()..color = const Color(0x401F6BFF))
+    ..drawCircle(centre, r * 0.72, Paint()..color = Colors.white);
+  final arrow = Path()
+    ..moveTo(r, r * 0.42)
+    ..lineTo(r * 1.45, r * 1.45)
+    ..lineTo(r, r * 1.22)
+    ..lineTo(r * 0.55, r * 1.45)
+    ..close();
+  canvas.drawPath(arrow, Paint()..color = accentBlue);
+}
+
+/// The same arrow as a widget, for the middle of a map that follows it.
+class VehicleArrow extends StatelessWidget {
+  const VehicleArrow({super.key});
+
+  static const size = 60.0;
+
+  @override
+  Widget build(BuildContext context) => const IgnorePointer(
+    child: CustomPaint(size: Size.square(size), painter: _VehiclePainter()),
+  );
+}
+
+class _VehiclePainter extends CustomPainter {
+  const _VehiclePainter();
+
+  @override
+  void paint(Canvas canvas, Size size) => paintVehicle(canvas, size);
+
+  @override
+  bool shouldRepaint(_VehiclePainter oldDelegate) => false;
 }

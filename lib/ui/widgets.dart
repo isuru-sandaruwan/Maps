@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../models/category.dart';
 import '../models/place.dart';
+import 'open_link.dart';
 
 /// A round floating button on the map.
 class MapButton extends StatelessWidget {
@@ -49,6 +50,28 @@ class MapButton extends StatelessWidget {
       ),
     );
   }
+}
+
+/// The credit that the map data's licence asks for.
+class MapCredit extends StatelessWidget {
+  const MapCredit({super.key});
+
+  @override
+  Widget build(BuildContext context) => GestureDetector(
+    onTap: () =>
+        openLink(context, Uri.parse('https://www.openstreetmap.org/copyright')),
+    child: Container(
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+      decoration: BoxDecoration(
+        color: Theme.of(context).colorScheme.surface.withValues(alpha: 0.75),
+        borderRadius: BorderRadius.circular(6),
+      ),
+      child: const Text(
+        '© OpenStreetMap, OpenMapTiles',
+        style: TextStyle(fontSize: 10),
+      ),
+    ),
+  );
 }
 
 class SectionTitle extends StatelessWidget {

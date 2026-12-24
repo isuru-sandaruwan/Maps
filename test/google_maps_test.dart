@@ -10,20 +10,11 @@ void main() {
     address: 'Colombo',
   );
 
-  test('links carry the place, mode and options', () {
-    final trip = GoogleMapsLink.navigate(
-      fort,
-      mode: TravelMode.motorcycle,
-      avoidTolls: true,
-      avoidHighways: true,
-    );
-    expect(trip.path, '/maps/dir/');
-    expect(trip.queryParameters, {
+  test('links carry the place', () {
+    expect(GoogleMapsLink.transit(fort).queryParameters, {
       'api': '1',
       'destination': '6.930000,79.850000',
-      'travelmode': 'two-wheeler',
-      'dir_action': 'navigate',
-      'avoid': 'tolls,highways',
+      'travelmode': 'transit',
     });
     expect(
       GoogleMapsLink.reviews(fort).queryParameters['query'],

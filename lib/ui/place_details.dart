@@ -14,6 +14,7 @@ class PlaceDetails extends StatelessWidget {
     required this.library,
     required this.loading,
     required this.onClose,
+    required this.onNavigate,
     this.distance,
   });
 
@@ -23,6 +24,7 @@ class PlaceDetails extends StatelessWidget {
   /// True while phone, website and opening hours are being looked up.
   final bool loading;
   final VoidCallback onClose;
+  final VoidCallback onNavigate;
   final double? distance;
 
   void _share() {
@@ -94,7 +96,7 @@ class PlaceDetails extends StatelessWidget {
                 icon: Icons.navigation,
                 label: 'Navigate',
                 filled: true,
-                onTap: () => openLink(context, GoogleMapsLink.navigate(place)),
+                onTap: onNavigate,
               ),
               _Action(
                 icon: saved ? Icons.star : Icons.star_border,

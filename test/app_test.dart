@@ -1,16 +1,24 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:geolocator/geolocator.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:maps/main.dart';
 import 'package:maps/services/library.dart';
 import 'package:maps/services/place_service.dart';
+import 'package:maps/services/route_service.dart';
+import 'package:maps/services/route_tracker.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'fakes.dart';
+
 void main() {
   late Library library;
+  late FakeSpeaker speaker;
+  late StreamController<Fix> fixes;
 
   Future<void> open(WidgetTester tester, {int status = 200}) async {
     tester.view.physicalSize = const Size(1080, 2340);
@@ -54,8 +62,14 @@ void main() {
         200,
       );
     });
+    speaker = FakeSpeaker();
+    fixes = StreamController();
+    GeolocatorPlatform.instance = FakeLocation();
     await tester.pumpWidget(
       MapsApp(
+        routes: RouteService(client: routeServer()),
+        fixes: () => fixes.stream,
+        speaker: speaker,
         library: library,
         places: PlaceService(client: client),
         showMap: false,
@@ -105,17 +119,10 @@ void main() {
     expect(find.text('Try again'), findsOneWidget);
   });
 
-  testWidgets('Routes can start once a destination is chosen', (tester) async {
+  testWidgets('navigates to a chosen place inside the app', (tester) async {
     await open(tester);
     await tester.tap(find.text('Routes'));
     await tester.pumpAndSettle();
-    FilledButton start() => tester.widget(
-      find.ancestor(
-        of: find.text('Start in Google Maps'),
-        matching: find.bySubtype<FilledButton>(),
-      ),
-    );
-    expect(start().onPressed, isNull);
     await tester.tap(find.text('Choose where to go'));
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField), 'fort');
@@ -123,6 +130,25 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Fort Cafe'));
     await tester.pumpAndSettle();
-    expect(start().onPressed, isNotNull);
+    expect(find.text('14 min'), findsOneWidget); // The best route's time.
+
+    await tester.ensureVisible(find.text('Start'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Start'));
+    await tester.pumpAndSettle();
+    expect(speaker.said.first, startsWith('Drive west.'));
+
+    final route = colomboRoutes().first;
+    fixes.add(Fix(route.points[30], speed: 10));
+    await tester.pumpAndSettle();
+    expect(find.text('36'), findsOneWidget); // km/h
+    expect(find.text('60'), findsOneWidget); // The limit there.
+
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('End'));
+    await tester.pumpAndSettle();
+    expect(find.text('Explore'), findsOneWidget);
+    expect(fixes.hasListener, isFalse);
   });
 }

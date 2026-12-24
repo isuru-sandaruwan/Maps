@@ -26,7 +26,13 @@ abstract final class Config {
     defaultValue: 'https://overpass-api.de/api/interpreter',
   );
 
-  static const userAgent = 'MapsAndroidApp/0.1';
+  /// A Valhalla server: routes, turn instructions and speed limits.
+  static const routeUrl = String.fromEnvironment(
+    'ROUTE_URL',
+    defaultValue: 'https://valhalla1.openstreetmap.de',
+  );
+
+  static const userAgent = 'MapsAndroidApp/0.2';
 
   /// Where the map opens before the phone's location is known: Colombo.
   static const startLatitude = 6.9271;
