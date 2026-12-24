@@ -442,7 +442,7 @@ class _HomeScreenState extends State<HomeScreen> {
       trip.route.points.skip(trip.progress?.segment ?? 0).toList(),
       NavigationView.panelHeight,
       top: 210,
-      right: 90, // Clear of the buttons.
+      side: 90, // Clear of the speed and the buttons.
     );
   }
 

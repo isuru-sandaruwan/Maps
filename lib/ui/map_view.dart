@@ -143,7 +143,7 @@ class MapViewState extends State<MapView> {
     List<GeoPoint> points,
     double panelHeight, {
     double top = 90,
-    double right = 48,
+    double side = 48,
   }) async {
     if (points.isEmpty) return;
     final lats = points.map((p) => p.latitude);
@@ -154,8 +154,8 @@ class MapViewState extends State<MapView> {
           southwest: LatLng(lats.reduce(min), lons.reduce(min)),
           northeast: LatLng(lats.reduce(max), lons.reduce(max)),
         ),
-        left: 48,
-        right: right,
+        left: side,
+        right: side,
         top: top,
         bottom: panelHeight + 40,
       ),
