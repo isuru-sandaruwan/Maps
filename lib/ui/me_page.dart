@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../models/place.dart';
 import '../services/library.dart';
+import 'mapbox_key_page.dart';
 import 'widgets.dart';
 
 /// Home, Work, saved places and settings, inside the bottom panel.
@@ -60,6 +61,15 @@ class MePage extends StatelessWidget {
       const SizedBox(height: 8),
       ListTile(
         contentPadding: const EdgeInsets.symmetric(horizontal: 20),
+        leading: const Icon(Icons.key_outlined),
+        title: const Text('Mapbox key'),
+        subtitle: const Text('Change it if the map or routes stop working'),
+        onTap: () => Navigator.of(context).push<void>(
+          MaterialPageRoute(builder: (_) => MapboxKeyPage(library: library)),
+        ),
+      ),
+      ListTile(
+        contentPadding: const EdgeInsets.symmetric(horizontal: 20),
         leading: const Icon(Icons.info_outline),
         title: const Text('Map data and licences'),
         onTap: () => showLicensePage(
@@ -70,7 +80,7 @@ class MePage extends StatelessWidget {
               'Open Database Licence: openstreetmap.org/copyright\n'
               'Map tiles © OpenMapTiles, served by OpenFreeMap.\n'
               'Search by Photon. Nearby places by Overpass API.\n'
-              'Routes by Valhalla, served by FOSSGIS.',
+              'Map engine, routes and live traffic © Mapbox.',
         ),
       ),
     ],

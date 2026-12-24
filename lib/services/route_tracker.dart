@@ -121,7 +121,7 @@ class RouteTracker {
   }
 
   /// What to say at the start of the route.
-  String? get opening => route.steps.first.now ?? route.steps.first.instruction;
+  String? get opening => route.steps.first.instruction;
 
   /// What to say now, or null for nothing. Each thing is said once.
   String? announcement(Progress progress, double speed) {
@@ -130,7 +130,7 @@ class RouteTracker {
     final distance = progress.toStep;
     if (progress.arrived) {
       return _once('arrived')
-          ? route.steps.last.now ?? 'You have arrived.'
+          ? _orElse(route.steps.last.instruction, 'You have arrived.')
           : null;
     }
     // About eight seconds before the turn, so there is time to act.
@@ -141,7 +141,7 @@ class RouteTracker {
         : 20.0;
     if (distance <= near) {
       _said.add('$index far');
-      return _once('$index near') ? step.now ?? step.instruction : null;
+      return _once('$index near') ? step.instruction : null;
     }
     final far = mode.isMotor
         ? (speed > 17 ? 1000.0 : 400.0)
@@ -150,7 +150,7 @@ class RouteTracker {
         : 80.0;
     if (distance <= far) {
       if (!_once('$index far') || distance < near + 60) return null;
-      final text = step.alert ?? step.instruction;
+      final text = step.instruction;
       if (text.isEmpty) return null;
       return 'In ${spokenDistance(distance)}, '
           '${text[0].toLowerCase()}${text.substring(1)}';
@@ -162,10 +162,31 @@ class RouteTracker {
         progress.travelled - previous.start > 40 &&
         progress.travelled - previous.start < 300 &&
         _once('$index after')) {
-      return previous.after;
+      return 'Continue for ${spokenDistance(distance)}.';
     }
     return null;
   }
+
+  /// Takes over from [old] on the same road, so that nothing is said twice.
+  void resume(RouteTracker old, Progress progress) {
+    for (final part in ['far', 'near', 'after']) {
+      if (old._said.contains('${progress.step} $part')) _said.add('1 $part');
+    }
+  }
+
+  /// Whether [other] leads along what is left of this route.
+  bool isFollowedBy(TripRoute other) {
+    const samples = 40;
+    var apart = 0;
+    for (var i = 0; i <= samples; i++) {
+      final at = other.points[(other.points.length - 1) * i ~/ samples];
+      if (_nearest(at, _travelled - 100, route.length).distance > 40) apart++;
+    }
+    return apart <= 1;
+  }
+
+  static String _orElse(String text, String other) =>
+      text.isEmpty ? other : text;
 
   bool _once(String key) => _said.add(key);
 

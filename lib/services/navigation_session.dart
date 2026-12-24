@@ -104,10 +104,15 @@ class NavigationSession extends ChangeNotifier {
   final bool avoidHighways;
   final DateTime Function() _clock;
 
+  static const _refreshEvery = Duration(minutes: 2);
+
+  /// A shorter gain is not worth a change of route on the way.
+  static const _worthwhile = 120.0;
+
   late final StreamSubscription<Fix> _subscription;
   late RouteTracker _tracker;
-  List<SpeedZone> _zones = const [];
   DateTime? _nextReroute;
+  late DateTime _nextRefresh = _clock().add(_refreshEvery);
   int _failures = 0;
   bool _closed = false;
 
@@ -133,11 +138,7 @@ class NavigationSession extends ChangeNotifier {
   int? get speedLimit {
     final now = progress;
     if (now == null || now.offRoute || !mode.isMotor) return null;
-    final segment = now.segment;
-    for (final zone in _zones) {
-      if (segment >= zone.from && segment < zone.to) return zone.kmh;
-    }
-    return null;
+    return route.limits.elementAtOrNull(now.segment);
   }
 
   RouteStep get nextStep => route.steps[progress?.step ?? 1];
@@ -149,17 +150,8 @@ class NavigationSession extends ChangeNotifier {
   }
 
   void _follow(TripRoute route) {
-    final tracker = _tracker = RouteTracker(route, mode);
-    _zones = const [];
-    if (mode.isMotor) {
-      unawaited(
-        service.speedLimits(route, mode).then((zones) {
-          if (_closed || !identical(tracker, _tracker)) return;
-          _zones = zones;
-          notifyListeners();
-        }),
-      );
-    }
+    _tracker = RouteTracker(route, mode);
+    _nextRefresh = _clock().add(_refreshEvery);
   }
 
   void _say(String? text) {
@@ -183,7 +175,54 @@ class NavigationSession extends ChangeNotifier {
       unawaited(_subscription.cancel());
     } else if (now.offRoute && !rerouting) {
       unawaited(_reroute(fix));
+    } else if (mode.isMotor &&
+        !now.offRoute &&
+        !rerouting &&
+        now.metresLeft > 1000 &&
+        !_clock().isBefore(_nextRefresh)) {
+      unawaited(_refresh(now, fix));
     }
+    notifyListeners();
+  }
+
+  /// Brings the traffic up to date, and changes to a faster route if there
+  /// is one.
+  Future<void> _refresh(Progress from, Fix fix) async {
+    _nextRefresh = _clock().add(_refreshEvery);
+    final asked = _tracker;
+    final List<TripRoute> found;
+    try {
+      found = await service.routes(
+        from.point,
+        (latitude: destination.latitude, longitude: destination.longitude),
+        mode: mode,
+        avoidTolls: avoidTolls,
+        avoidHighways: avoidHighways,
+        heading: fix.heading,
+      );
+    } on RouteException {
+      return; // The route goes on with the traffic known before.
+    }
+    final now = progress;
+    // The route may have changed or ended meanwhile.
+    if (_closed || arrived || now == null || now.offRoute) return;
+    if (!identical(asked, _tracker) || rerouting) return;
+
+    final same = found.where(asked.isFollowedBy).firstOrNull;
+    final best = found.reduce((a, b) => a.seconds <= b.seconds ? a : b);
+    final gain = (same?.seconds ?? now.secondsLeft) - best.seconds;
+    if (!identical(best, same) && gain >= _worthwhile) {
+      _follow(best);
+      _say('There is a faster route. It saves ${(gain / 60).round()} minutes.');
+    } else if (same != null) {
+      _follow(same);
+      _tracker.resume(asked, now);
+    } else {
+      return;
+    }
+    progress = _tracker.update(
+      Fix(now.point, speed: speed, heading: fix.heading),
+    );
     notifyListeners();
   }
 
@@ -198,7 +237,7 @@ class NavigationSession extends ChangeNotifier {
         mode: mode,
         avoidTolls: avoidTolls,
         avoidHighways: avoidHighways,
-        alternatives: 0,
+        alternatives: false,
         heading: fix.heading,
       );
       if (_closed) return;
@@ -211,7 +250,7 @@ class NavigationSession extends ChangeNotifier {
       _failures++;
       rerouteError = e.message;
     }
-    // Waits 10, 20, 40, then 60 seconds, to go easy on a free server.
+    // Waits 10, 20, 40, then 60 seconds, to stay within the free use.
     _nextReroute = _clock().add(
       Duration(seconds: (10 << _failures.clamp(0, 3)).clamp(10, 60)),
     );

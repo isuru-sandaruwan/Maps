@@ -157,7 +157,11 @@ class RoutesPage extends StatelessWidget {
       Padding(
         padding: const EdgeInsets.fromLTRB(20, 4, 20, 8),
         child: Text(
-          'Times do not include live traffic.',
+          !planner.mode.isMotor
+              ? 'Times are estimates.'
+              : planner.route!.hasTraffic
+              ? 'Times include the traffic now.'
+              : 'No live traffic is known for this route.',
           style: TextStyle(fontSize: 13, color: colors.onSurfaceVariant),
         ),
       ),
@@ -183,9 +187,14 @@ class RoutesPage extends StatelessWidget {
       ),
   ];
 
+  /// Clearly slower than on a usual day at this time.
+  static bool _delayed(TripRoute route) =>
+      route.usualSeconds != null && route.seconds > route.usualSeconds! + 180;
+
   Widget _routeCard(ColorScheme colors, int index, TripRoute route) {
     final chosen = index == planner.selected;
     final notes = [
+      if (_delayed(route)) 'usually ${formatDuration(route.usualSeconds!)}',
       if (route.via.isNotEmpty) 'via ${route.via}',
       if (route.hasToll) 'tolls',
       if (route.hasFerry) 'ferry',
@@ -219,7 +228,11 @@ class RoutesPage extends StatelessWidget {
                     style: TextStyle(
                       fontSize: 19,
                       fontWeight: FontWeight.w700,
-                      color: chosen ? colors.primary : null,
+                      color: _delayed(route)
+                          ? const Color(0xFFD23B2A)
+                          : chosen
+                          ? colors.primary
+                          : null,
                     ),
                   ),
                   Text(formatDistance(route.length)),

@@ -2,8 +2,7 @@ import 'dart:async';
 import 'dart:math';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:http/http.dart' as http;
-import 'package:http/testing.dart';
+import 'package:flutter/services.dart';
 import 'package:maps/models/place.dart';
 import 'package:maps/models/trip_route.dart';
 import 'package:maps/services/navigation_session.dart';
@@ -63,6 +62,17 @@ void main() {
     expect(route.via, 'A4');
     final lanes = route.steps.firstWhere((s) => s.lanes.isNotEmpty).lanes;
     expect(lanes.map((l) => l.use != 0), [true, true, false, false, false]);
+    expect(route.traffic, hasLength(route.points.length - 1));
+    expect(route.traffic.toSet(), {
+      Traffic.low,
+      Traffic.moderate,
+      Traffic.heavy,
+    });
+    expect(route.usualSeconds, route.seconds - 240);
+    expect(route.limits, contains(60));
+    expect(route.stops.map((s) => s.kind), [StopKind.toll, StopKind.restArea]);
+    expect(route.stops.first.at, lessThan(route.stops.last.at));
+    expect(route.hasToll, isTrue);
   });
 
   for (final noise in [0.0, 12.0]) {
@@ -85,10 +95,10 @@ void main() {
       }
       expect(progress!.arrived, isTrue);
       expect(progress.metresLeft, lessThan(30));
-      expect(said.last, contains('destination is on the right'));
+      expect(said.last, contains('destination'));
       // Every turn is announced right before it, once and in order.
       final expected = [
-        for (final step in route.steps.skip(1)) step.now ?? step.instruction,
+        for (final step in route.steps.skip(1)) step.instruction,
       ];
       final spoken = said.where(expected.contains).toList();
       expect(spoken.length, greaterThanOrEqualTo(expected.length - 3));
@@ -122,18 +132,32 @@ void main() {
     expect(results.last, isTrue);
   });
 
+  NavigationSession startSession(
+    RouteService service,
+    Stream<Fix> fixes, {
+    TripRoute? route,
+    FakeSpeaker? speaker,
+    TravelMode mode = TravelMode.driving,
+    DateTime Function()? clock,
+  }) => NavigationSession(
+    route: route ?? colomboRoutes().first,
+    destination: hall,
+    mode: mode,
+    service: service,
+    speaker: speaker ?? FakeSpeaker(),
+    fixes: fixes,
+    clock: clock,
+  );
+
   test('a session finds a new route, facing the way of travel', () async {
-    final asked = <Map<String, dynamic>>[];
-    final speaker = FakeSpeaker();
+    final service = FakeRoutes(), speaker = FakeSpeaker();
     final fixes = StreamController<Fix>();
     final first = colomboRoutes().first;
-    final session = NavigationSession(
+    final session = startSession(
+      service,
+      fixes.stream,
       route: first,
-      destination: hall,
-      mode: TravelMode.driving,
-      service: RouteService(client: routeServer(asked: asked)),
       speaker: speaker,
-      fixes: fixes.stream,
     );
     final off = Fix(shifted(first.points[80], 300, 0), speed: 10, heading: 90);
     for (var i = 0; i < 6; i++) {
@@ -141,11 +165,8 @@ void main() {
     }
     await pumpEventQueue();
     expect(speaker.said, contains('Finding a new route.'));
-    expect(asked, hasLength(1)); // Not once per position.
-    expect(
-      (asked.single['locations'] as List).first,
-      containsPair('heading', 90),
-    );
+    expect(service.asked, hasLength(1)); // Not once per position.
+    expect(service.asked.single.heading, 90);
     expect(session.route, isNot(same(first)));
     fixes.add(Fix(session.route.points[30], speed: 10));
     await pumpEventQueue();
@@ -154,75 +175,145 @@ void main() {
     expect(fixes.hasListener, isFalse);
   });
 
-  test(
-    'no connection keeps the old route and waits before asking again',
-    () async {
-      var asked = 0;
+  test('no connection keeps the old route and waits to ask again', () async {
+    var now = DateTime(2026);
+    final service = FakeRoutes(
+      () => throw const RouteException('No connection.'),
+    );
+    final fixes = StreamController<Fix>();
+    final first = colomboRoutes().first;
+    final session = startSession(
+      service,
+      fixes.stream,
+      route: first,
+      mode: TravelMode.walking,
+      clock: () => now,
+    );
+    final off = Fix(shifted(first.points[80], 300, 0));
+    Future<void> send(int count) async {
+      for (var i = 0; i < count; i++) {
+        fixes.add(off);
+        await pumpEventQueue();
+      }
+    }
+
+    await send(10);
+    expect(service.asked, hasLength(1));
+    expect(session.route, same(first));
+    expect(session.rerouteError, contains('No connection'));
+    now = now.add(const Duration(seconds: 21));
+    await send(1);
+    expect(service.asked, hasLength(2));
+    session.dispose();
+  });
+
+  group('every two minutes', () {
+    TripRoute timed(TripRoute r, double factor) => TripRoute(
+      points: r.points,
+      steps: [
+        for (final s in r.steps)
+          RouteStep(
+            turn: s.turn,
+            instruction: s.instruction,
+            streets: s.streets,
+            start: s.start,
+            length: s.length,
+            seconds: s.seconds * factor,
+          ),
+      ],
+      seconds: r.seconds * factor,
+    );
+
+    Future<(NavigationSession, FakeSpeaker, FakeRoutes)> after(
+      List<TripRoute> Function() answer,
+    ) async {
       var now = DateTime(2026);
+      final service = FakeRoutes(answer), speaker = FakeSpeaker();
       final fixes = StreamController<Fix>();
-      final first = colomboRoutes().first;
-      final session = NavigationSession(
-        route: first,
-        destination: hall,
-        mode: TravelMode.walking,
-        service: RouteService(
-          client: MockClient((_) async {
-            asked++;
-            throw http.ClientException('offline');
-          }),
-        ),
-        speaker: FakeSpeaker(),
-        fixes: fixes.stream,
+      final session = startSession(
+        service,
+        fixes.stream,
+        speaker: speaker,
         clock: () => now,
       );
-      final off = Fix(shifted(first.points[80], 300, 0));
-      Future<void> send(int count) async {
-        for (var i = 0; i < count; i++) {
-          fixes.add(off);
-          await pumpEventQueue();
-        }
-      }
+      addTearDown(session.dispose);
+      final at = Fix(session.route.points[3], speed: 10);
+      fixes.add(at);
+      await pumpEventQueue();
+      expect(service.asked, isEmpty);
+      now = now.add(const Duration(minutes: 2));
+      fixes.add(at);
+      await pumpEventQueue();
+      expect(service.asked, hasLength(1));
+      return (session, speaker, service);
+    }
 
-      await send(10);
-      expect(asked, 1);
-      expect(session.route, same(first));
-      expect(session.rerouteError, contains('No connection'));
-      now = now.add(const Duration(seconds: 21));
-      await send(1);
-      expect(asked, 2);
-      session.dispose();
-    },
-  );
-
-  test(
-    'requests carry the mode and options, and errors are readable',
-    () async {
-      final asked = <Map<String, dynamic>>[];
-      const from = (latitude: 6.93, longitude: 79.85);
-      const to = (latitude: 6.90, longitude: 79.86);
-      await RouteService(client: routeServer(asked: asked))
-          .routes(from, to, mode: TravelMode.motorcycle, avoidTolls: true);
-      expect(asked.single['costing'], 'motorcycle');
-      expect(asked.single['costing_options'], {
-        'motorcycle': {'use_tolls': 0},
-      });
-      final nowhere = RouteService(
-        client: MockClient(
-          (_) async => http.Response('{"error_code":171,"error":"x"}', 400),
-        ),
+    test('small changes keep the road and update the time', () async {
+      final all = colomboRoutes();
+      final (session, speaker, _) = await after(
+        () => [timed(all[0], 1.1), all[1]],
       );
+      expect(session.route.points, all[0].points);
+      expect(session.progress!.secondsLeft, greaterThan(all[0].seconds));
+      expect(speaker.said, isNot(contains(contains('faster route'))));
+    });
+
+    test('a much faster route is taken, and said', () async {
+      final all = colomboRoutes();
+      final (session, speaker, _) = await after(
+        () => [all[1], timed(all[0], 2)],
+      );
+      expect(session.route.points, all[1].points);
+      expect(speaker.said.last, contains('faster route'));
+    });
+  });
+
+  test('asks Mapbox for the mode and options, and errors read well', () async {
+    TestWidgetsFlutterBinding.ensureInitialized();
+    final calls = <Map<Object?, Object?>>[];
+    Object answer = routeTexts;
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(MapboxRouteService.channel, (call) async {
+          calls.add(call.arguments as Map);
+          if (answer case final PlatformException e) throw e;
+          return answer;
+        });
+    const from = (latitude: 6.93, longitude: 79.85);
+    const to = (latitude: 6.90, longitude: 79.86);
+    final found = await MapboxRouteService().routes(
+      from,
+      to,
+      mode: TravelMode.motorcycle,
+      avoidTolls: true,
+      heading: -90,
+    );
+    expect(found, hasLength(3));
+    expect(calls.single, {
+      'from': [79.85, 6.93],
+      'to': [79.86, 6.90],
+      'profile': 'driving-traffic',
+      'alternatives': true,
+      'heading': 270.0,
+      'exclude': ['toll', 'motorway'],
+    });
+    for (final (code, text) in [
+      ('AUTHENTICATION_ERROR', 'your key'),
+      ('NETWORK_ERROR', 'internet'),
+      ('ROUTE_CREATION_ERROR', 'No route found'),
+    ]) {
+      answer = PlatformException(code: code);
       await expectLater(
-        nowhere.routes(from, to),
+        MapboxRouteService().routes(from, to),
         throwsA(
           isA<RouteException>().having(
             (e) => e.message,
-            'message',
-            contains('No route found'),
+            'text',
+            contains(text),
           ),
         ),
       );
-    },
-  );
+    }
+  });
 
   test('times and distances read well', () {
     expect(formatDuration(20), '1 min');

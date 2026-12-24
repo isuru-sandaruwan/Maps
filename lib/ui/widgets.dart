@@ -67,7 +67,7 @@ class MapCredit extends StatelessWidget {
         borderRadius: BorderRadius.circular(6),
       ),
       child: const Text(
-        '© OpenStreetMap, OpenMapTiles',
+        '© OpenStreetMap, OpenMapTiles, Mapbox',
         style: TextStyle(fontSize: 10),
       ),
     ),

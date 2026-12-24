@@ -1,9 +1,10 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:math';
 import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
-import 'package:maplibre_gl/maplibre_gl.dart';
+import 'package:mapbox_maps_flutter/mapbox_maps_flutter.dart' as mb;
 import 'package:material_ui/material_ui.dart';
 
 import '../config.dart';
@@ -25,13 +26,13 @@ class MapView extends StatefulWidget {
     required this.onPlaceTap,
     required this.onEmptyTap,
     required this.onLongPress,
-    required this.onLocation,
     required this.onGesture,
     this.routes = const [],
     this.selectedRoute = 0,
     this.travelled,
     this.vehicle,
     this.showCompass = true,
+    this.creditBottom = 0,
   });
 
   final String style;
@@ -45,11 +46,13 @@ class MapView extends StatefulWidget {
   final ValueChanged<Place> onPlaceTap;
   final VoidCallback onEmptyTap;
   final void Function(double latitude, double longitude) onLongPress;
-  final void Function(double latitude, double longitude) onLocation;
 
   /// Called when the person moves the map by hand.
   final VoidCallback onGesture;
   final bool showCompass;
+
+  /// How far above the bottom Mapbox's logo and data credit stand.
+  final double creditBottom;
 
   /// Routes to draw, with [selectedRoute] standing out.
   final List<TripRoute> routes;
@@ -71,62 +74,73 @@ class MapViewState extends State<MapView> {
   static const _passed = 'route-passed', _chevron = 'chevron';
   static const _vehicle = 'vehicle';
 
-  MapLibreMapController? _map;
+  mb.MapboxMap? _map;
   bool _styleReady = false;
-  CameraPosition _camera = const CameraPosition(
-    target: LatLng(Config.startLatitude, Config.startLongitude),
-    zoom: 13,
+  final _gestures = <StreamSubscription<Object?>>[];
+  GeoPoint _centre = (
+    latitude: Config.startLatitude,
+    longitude: Config.startLongitude,
   );
+  double _zoom = 13;
 
-  ({double latitude, double longitude}) get centre =>
-      (latitude: _camera.target.latitude, longitude: _camera.target.longitude);
+  GeoPoint get centre => _centre;
+  double get zoom => _zoom;
 
-  double get zoom => _camera.zoom;
+  static mb.Point _point(GeoPoint p) =>
+      mb.Point(coordinates: mb.Position(p.longitude, p.latitude));
+
+  static mb.MbxEdgeInsets _insets({
+    double top = 0,
+    double side = 0,
+    double bottom = 0,
+  }) => mb.MbxEdgeInsets(top: top, left: side, bottom: bottom, right: side);
+
+  static mb.MapAnimationOptions _over(int milliseconds) =>
+      mb.MapAnimationOptions(duration: milliseconds);
 
   Future<void> moveTo(double latitude, double longitude, {double? zoom}) async {
-    await _map?.animateCamera(
-      CameraUpdate.newLatLngZoom(
-        LatLng(latitude, longitude),
-        zoom ?? max(_camera.zoom, 15),
+    await _map?.easeTo(
+      mb.CameraOptions(
+        center: _point((latitude: latitude, longitude: longitude)),
+        zoom: zoom ?? max(_zoom, 15),
+        padding: _insets(),
       ),
-      duration: const Duration(milliseconds: 600),
+      _over(600),
     );
   }
 
   /// Moves the camera to [point] over about a second, which joins up with the
-  /// next position from the phone into one smooth movement.
+  /// next position from the phone into one smooth movement. Leaving out [top]
+  /// logical pixels moves the point down on the screen.
   Future<void> follow(
     GeoPoint point, {
     required double bearing,
     required double zoom,
     required bool tilted,
+    required double top,
   }) async {
-    await _map?.easeCamera(
-      CameraUpdate.newCameraPosition(
-        CameraPosition(
-          target: LatLng(point.latitude, point.longitude),
-          bearing: bearing,
-          zoom: zoom,
-          tilt: tilted ? 55 : 0,
-        ),
+    await _map?.easeTo(
+      mb.CameraOptions(
+        center: _point(point),
+        bearing: bearing,
+        zoom: zoom,
+        pitch: tilted ? 55 : 0,
+        padding: _insets(top: top),
       ),
-      duration: const Duration(milliseconds: 1000),
-      interpolation: CameraAnimationInterpolation.linear,
+      _over(1000),
     );
   }
 
-  /// Leaves out [top] logical pixels, which moves the centre down.
-  Future<void> setTopPadding(double top) async => _map?.setPadding(top: top);
-
-  /// Flat and facing north, like a paper map. This is a jump, because an
-  /// animation would be cut short by the camera move that follows it.
+  /// Flat and facing north, like a paper map.
   Future<void> flatten() async {
-    await _map?.moveCamera(CameraUpdate.tiltTo(0));
-    await _map?.moveCamera(CameraUpdate.bearingTo(0));
+    await _map?.easeTo(
+      mb.CameraOptions(pitch: 0, bearing: 0, padding: _insets()),
+      _over(300),
+    );
   }
 
   Future<void> setTilted(bool tilted) async {
-    await _map?.animateCamera(CameraUpdate.tiltTo(tilted ? 55 : 0));
+    await _map?.easeTo(mb.CameraOptions(pitch: tilted ? 55 : 0), _over(300));
   }
 
   /// Zooms so that all [places] fit in the part of the map above the panel.
@@ -139,27 +153,104 @@ class MapViewState extends State<MapView> {
     ], panelHeight);
   }
 
+  /// Shows all [points], flat and facing north, clear of what is over the map.
   Future<void> fitPoints(
     List<GeoPoint> points,
     double panelHeight, {
     double top = 90,
     double side = 48,
   }) async {
-    if (points.isEmpty) return;
+    final map = _map;
+    if (map == null || points.isEmpty) return;
     final lats = points.map((p) => p.latitude);
     final lons = points.map((p) => p.longitude);
-    await _map?.animateCamera(
-      CameraUpdate.newLatLngBounds(
-        LatLngBounds(
-          southwest: LatLng(lats.reduce(min), lons.reduce(min)),
-          northeast: LatLng(lats.reduce(max), lons.reduce(max)),
-        ),
-        left: side,
-        right: side,
-        top: top,
-        bottom: panelHeight + 40,
+    final camera = await map.cameraForCoordinatesPadding(
+      [
+        _point((latitude: lats.reduce(min), longitude: lons.reduce(min))),
+        _point((latitude: lats.reduce(max), longitude: lons.reduce(max))),
+      ],
+      mb.CameraOptions(pitch: 0, bearing: 0, padding: _insets()),
+      _insets(top: top, side: side, bottom: panelHeight + 40),
+      17,
+      null,
+    );
+    camera
+      ..pitch = 0
+      ..bearing = 0;
+    await map.easeTo(camera, _over(700));
+  }
+
+  void _onCreated(mb.MapboxMap map) {
+    _map = map;
+    for (final gesture in [
+      map.gestures.pan,
+      map.gestures.zoom,
+      map.gestures.rotate,
+      map.gestures.pitch,
+    ]) {
+      _gestures.add(
+        gesture.gestureEvents
+            .where((e) => e.gestureState == mb.GestureState.started)
+            .listen((_) => widget.onGesture()),
+      );
+    }
+    map
+      ..addInteraction(mb.TapInteraction.onMap(_onTap))
+      ..addInteraction(
+        mb.LongTapInteraction.onMap((at) {
+          final position = at.point.coordinates;
+          widget.onLongPress(position.lat.toDouble(), position.lng.toDouble());
+        }),
+      );
+    unawaited(map.scaleBar.updateSettings(mb.ScaleBarSettings(enabled: false)));
+    unawaited(_updateLocation());
+    unawaited(_updateOrnaments());
+    unawaited(map.loadStyleJson(widget.style));
+  }
+
+  Future<void> _updateLocation() async => _map?.location.updateSettings(
+    mb.LocationComponentSettings(
+      enabled: widget.showLocation,
+      puckBearingEnabled: true,
+      puckBearing: mb.PuckBearing.HEADING,
+      showAccuracyRing: true,
+    ),
+  );
+
+  /// Mapbox's terms ask for its logo and the data credit to stay in view.
+  Future<void> _updateOrnaments() async {
+    final map = _map;
+    if (map == null) return;
+    await map.compass.updateSettings(
+      mb.CompassSettings(
+        enabled: widget.showCompass,
+        position: mb.OrnamentPosition.TOP_LEFT,
+        marginLeft: 16,
+        marginTop: 60,
       ),
     );
+    await map.logo.updateSettings(
+      mb.LogoSettings(
+        position: mb.OrnamentPosition.BOTTOM_LEFT,
+        marginLeft: 14,
+        marginBottom: widget.creditBottom,
+      ),
+    );
+    await map.attribution.updateSettings(
+      mb.AttributionSettings(
+        position: mb.OrnamentPosition.BOTTOM_LEFT,
+        marginLeft: 106,
+        marginBottom: widget.creditBottom,
+      ),
+    );
+  }
+
+  @override
+  void dispose() {
+    for (final gesture in _gestures) {
+      unawaited(gesture.cancel());
+    }
+    super.dispose();
   }
 
   @override
@@ -167,7 +258,17 @@ class MapViewState extends State<MapView> {
     super.didUpdateWidget(oldWidget);
     // A new style drops everything drawn on the map; it is put back when the
     // style has loaded.
-    if (oldWidget.style != widget.style) _styleReady = false;
+    if (oldWidget.style != widget.style) {
+      _styleReady = false;
+      unawaited(_map?.loadStyleJson(widget.style));
+    }
+    if (oldWidget.showLocation != widget.showLocation) {
+      unawaited(_updateLocation());
+    }
+    if (oldWidget.showCompass != widget.showCompass ||
+        oldWidget.creditBottom != widget.creditBottom) {
+      unawaited(_updateOrnaments());
+    }
     if (!_styleReady) return;
     if (!identical(oldWidget.results, widget.results) ||
         oldWidget.resultColor != widget.resultColor) {
@@ -185,35 +286,94 @@ class MapViewState extends State<MapView> {
   }
 
   Future<void> _onStyleLoaded() async {
-    final map = _map;
+    final map = _map, style = widget.style;
     if (map == null || !mounted) return;
-    await map.addImage(_pin, await _drawPin(), false, 3);
-    await _addRouteLayers(map);
-    await map.addGeoJsonSource(_results, _collection(widget.results));
-    await map.addCircleLayer(
-      _results,
-      _results,
-      const CircleLayerProperties(
-        circleRadius: 8,
-        circleColor: ['get', 'color'],
-        circleStrokeColor: '#ffffff',
-        circleStrokeWidth: 2.5,
-      ),
-      enableInteraction: false,
+    Future<void> image(String id, Uint8List png) =>
+        map.addImage(id, 3, mb.StyleImage.bytes(png));
+    Future<void> source(String id) => map.addStyleSource(
+      id,
+      jsonEncode({'type': 'geojson', 'data': _lines(const [])}),
     );
-    await map.addGeoJsonSource(_selected, _collection([?widget.selected]));
-    await map.addSymbolLayer(
-      _selected,
-      _selected,
-      const SymbolLayerProperties(
-        iconImage: _pin,
-        iconAnchor: 'bottom',
-        iconAllowOverlap: true,
-        iconIgnorePlacement: true,
-      ),
-      enableInteraction: false,
-    );
-    if (!mounted) return;
+    Future<void> layer(Map<String, Object> layer, {String? below}) =>
+        map.addStyleLayer(
+          jsonEncode(layer),
+          below == null ? null : mb.LayerPosition(below: below),
+        );
+    const onTop = {'icon-allow-overlap': true, 'icon-ignore-placement': true};
+    try {
+      await image(_pin, await _drawPin());
+      await image(_chevron, await _drawChevron());
+      await image(_vehicle, await _drawVehicle());
+      // Routes go below the road names, which then stay readable.
+      for (final (id, width) in [
+        (_otherRoutes, 7.0),
+        (_route, 10.0),
+        (_passed, 10.0),
+      ]) {
+        await source(id);
+        for (final edge in [true, false]) {
+          await layer({
+            'id': edge ? '$id-edge' : id,
+            'type': 'line',
+            'source': id,
+            'layout': {'line-cap': 'round', 'line-join': 'round'},
+            'paint': {
+              'line-color': ['get', edge ? 'edge' : 'color'],
+              'line-width': edge ? width + 3 : width,
+            },
+          }, below: 'road-name');
+        }
+      }
+      await layer({
+        'id': _chevron,
+        'type': 'symbol',
+        'source': _route,
+        'layout': {
+          'icon-image': _chevron,
+          'symbol-placement': 'line',
+          'symbol-spacing': 70,
+          'icon-rotation-alignment': 'map',
+          ...onTop,
+        },
+      }, below: 'road-name');
+      await source(_vehicle);
+      await layer({
+        'id': _vehicle,
+        'type': 'symbol',
+        'source': _vehicle,
+        'layout': {
+          'icon-image': _vehicle,
+          'icon-rotate': ['get', 'bearing'],
+          'icon-rotation-alignment': 'map',
+          'icon-pitch-alignment': 'map',
+          ...onTop,
+        },
+      });
+      await source(_results);
+      await layer({
+        'id': _results,
+        'type': 'circle',
+        'source': _results,
+        'paint': {
+          'circle-radius': 8,
+          'circle-color': ['get', 'color'],
+          'circle-stroke-color': '#ffffff',
+          'circle-stroke-width': 2.5,
+        },
+      });
+      await source(_selected);
+      await layer({
+        'id': _selected,
+        'type': 'symbol',
+        'source': _selected,
+        'layout': {'icon-image': _pin, 'icon-anchor': 'bottom', ...onTop},
+      });
+    } on Exception catch (e) {
+      // Another style took over meanwhile, and calls this again when ready.
+      if (style != widget.style) return;
+      debugPrint('Map drawing failed: $e');
+    }
+    if (!mounted || style != widget.style) return;
     _styleReady = true;
     // The widget may have changed while the layers were being added.
     await _updateRoutes();
@@ -222,95 +382,70 @@ class MapViewState extends State<MapView> {
     await _updateSelected();
   }
 
-  Future<void> _addRouteLayers(MapLibreMapController map) async {
-    await map.addImage(_chevron, await _drawChevron(), false, 3);
-    await map.addImage(_vehicle, await _drawVehicle(), false, 3);
-    // Below the road names, which then stay readable on the route.
-    Future<void> line(String id, String edge, String color, double width) =>
-        map.addLineLayer(
-          id.replaceAll('-edge', ''),
-          id,
-          LineLayerProperties(
-            lineColor: id.endsWith('-edge') ? edge : color,
-            lineWidth: id.endsWith('-edge') ? width + 3 : width,
-            lineCap: 'round',
-            lineJoin: 'round',
-          ),
-          belowLayerId: 'road-name',
-          enableInteraction: false,
-        );
-    for (final (source, edge, color, width) in [
-      (_otherRoutes, '#7f9fd6', '#a9c3f0', 7.0),
-      (_route, '#0f4fc4', '#2f7bff', 10.0),
-      (_passed, '#8b93a0', '#a9b0bb', 10.0),
-    ]) {
-      await map.addGeoJsonSource(source, _lines(const []));
-      await line('$source-edge', edge, color, width);
-      await line(source, edge, color, width);
+  Future<void> _setData(String source, Map<String, dynamic> data) async {
+    try {
+      await _map?.setStyleSourceProperty(source, 'data', jsonEncode(data));
+    } on Exception catch (e) {
+      debugPrint('Map data for $source was not set: $e');
     }
-    await map.addSymbolLayer(
-      _route,
-      _chevron,
-      const SymbolLayerProperties(
-        iconImage: _chevron,
-        symbolPlacement: 'line',
-        symbolSpacing: 70,
-        iconAllowOverlap: true,
-        iconIgnorePlacement: true,
-        iconRotationAlignment: 'map',
-      ),
-      belowLayerId: 'road-name',
-      enableInteraction: false,
-    );
-    await map.addGeoJsonSource(_vehicle, _collection(const []));
-    await map.addSymbolLayer(
-      _vehicle,
-      _vehicle,
-      const SymbolLayerProperties(
-        iconImage: _vehicle,
-        iconRotate: ['get', 'bearing'],
-        iconRotationAlignment: 'map',
-        iconPitchAlignment: 'map',
-        iconAllowOverlap: true,
-        iconIgnorePlacement: true,
-      ),
-      enableInteraction: false,
-    );
   }
 
+  static const _plain = (color: '#2f7bff', edge: '#0f4fc4');
+  static const _busy = {
+    Traffic.low: (color: '#20b465', edge: '#0f7a41'),
+    Traffic.moderate: (color: '#f7a823', edge: '#b87408'),
+    Traffic.heavy: (color: '#ea4335', edge: '#a3241a'),
+    Traffic.severe: (color: '#961c1c', edge: '#5e0d0d'),
+  };
+
   Future<void> _updateRoutes() async {
-    final map = _map;
-    if (map == null) return;
     final chosen = widget.routes.elementAtOrNull(widget.selectedRoute);
     final done = widget.travelled;
-    await map.setGeoJsonSource(
+    const others = (color: '#a9c3f0', edge: '#7f9fd6');
+    const passed = (color: '#a9b0bb', edge: '#8b93a0');
+    await _setData(
       _otherRoutes,
       _lines([
         for (final route in widget.routes)
-          if (!identical(route, chosen)) route.points,
+          if (!identical(route, chosen)) (route.points, others),
       ]),
     );
-    await map.setGeoJsonSource(
+    await _setData(
       _route,
-      _lines([
-        if (chosen != null)
-          done == null
-              ? chosen.points
-              : [done.point, ...chosen.points.skip(done.segment + 1)],
-      ]),
+      _lines(chosen == null ? const [] : _byTraffic(chosen, done)),
     );
-    await map.setGeoJsonSource(
+    await _setData(
       _passed,
       _lines([
         if (chosen != null && done != null)
-          [...chosen.points.take(done.segment + 1), done.point],
+          ([...chosen.points.take(done.segment + 1), done.point], passed),
       ]),
     );
+  }
+
+  /// What is left of [route], cut where the traffic changes.
+  static List<(List<GeoPoint>, ({String color, String edge}))> _byTraffic(
+    TripRoute route,
+    ({int segment, GeoPoint point})? done,
+  ) {
+    final points = route.points, last = points.length - 1;
+    Traffic at(int i) => route.traffic.elementAtOrNull(i) ?? Traffic.unknown;
+    final pieces = <(List<GeoPoint>, ({String color, String edge}))>[];
+    var i = done?.segment ?? 0;
+    var piece = [done?.point ?? points.first];
+    for (; i < last; i++) {
+      piece.add(points[i + 1]);
+      if (i + 1 == last || at(i + 1) != at(i)) {
+        pieces.add((piece, _busy[at(i)] ?? _plain));
+        piece = [points[i + 1]];
+      }
+    }
+    return pieces;
   }
 
   Future<void> _updateVehicle() async {
     final vehicle = widget.vehicle;
-    await _map?.setGeoJsonSource(_vehicle, {
+    await _setData(_vehicle, {
       'type': 'FeatureCollection',
       'features': [
         if (vehicle != null)
@@ -326,10 +461,12 @@ class MapViewState extends State<MapView> {
     });
   }
 
-  static Map<String, dynamic> _lines(List<List<GeoPoint>> lines) => {
+  static Map<String, dynamic> _lines(
+    List<(List<GeoPoint>, ({String color, String edge}))> lines,
+  ) => {
     'type': 'FeatureCollection',
     'features': [
-      for (final line in lines)
+      for (final (line, look) in lines)
         if (line.length > 1)
           {
             'type': 'Feature',
@@ -339,16 +476,16 @@ class MapViewState extends State<MapView> {
                 for (final p in line) [p.longitude, p.latitude],
               ],
             },
-            'properties': <String, dynamic>{},
+            'properties': {'color': look.color, 'edge': look.edge},
           },
     ],
   };
 
-  Future<void> _updateResults() async =>
-      _map?.setGeoJsonSource(_results, _collection(widget.results));
+  Future<void> _updateResults() =>
+      _setData(_results, _collection(widget.results));
 
-  Future<void> _updateSelected() async =>
-      _map?.setGeoJsonSource(_selected, _collection([?widget.selected]));
+  Future<void> _updateSelected() =>
+      _setData(_selected, _collection([?widget.selected]));
 
   Map<String, dynamic> _collection(List<Place> places) {
     final rgb = widget.resultColor.toARGB32() & 0xFFFFFF;
@@ -371,31 +508,16 @@ class MapViewState extends State<MapView> {
     };
   }
 
-  Future<void> _onTap(Point<double> point, LatLng at) async {
-    final map = _map;
-    if (map == null || !_styleReady) return;
-    // A finger covers more than a point, so look in a square around it. The
-    // native map measures the screen in physical pixels, the web one doesn't.
-    final reach = 18.0 * (kIsWeb ? 1 : MediaQuery.devicePixelRatioOf(context));
-    final area = Rect.fromCenter(
-      center: Offset(point.x, point.y),
-      width: reach * 2,
-      height: reach * 2,
-    );
-    final result = _nearest(
-      await map.queryRenderedFeaturesInRect(area, [_results], null),
-      at,
-    );
+  Future<void> _onTap(mb.MapContentGestureContext tap) async {
+    if (!_styleReady) return;
+    final result = await _nearest(tap, _results);
     if (!mounted) return;
     final id = (result?['properties'] as Map?)?['place'];
     final known = widget.results.where((p) => p.id == id).firstOrNull;
     if (known != null) return widget.onPlaceTap(known);
 
     if (!widget.showPlaces) return widget.onEmptyTap();
-    final poi = _nearest(
-      await map.queryRenderedFeaturesInRect(area, [poiLayerId], null),
-      at,
-    );
+    final poi = await _nearest(tap, poiLayerId);
     if (!mounted) return;
     final place = poi == null ? null : _placeFromTile(poi);
     if (place != null) {
@@ -415,15 +537,41 @@ class MapViewState extends State<MapView> {
         : null;
   }
 
-  static Map<dynamic, dynamic>? _nearest(List<dynamic> features, LatLng at) {
+  /// The thing of [layer] nearest to the tap. A finger covers more than a
+  /// point, so this looks in a square around it.
+  Future<Map<dynamic, dynamic>?> _nearest(
+    mb.MapContentGestureContext tap,
+    String layer,
+  ) async {
+    const reach = 18.0;
+    final at = tap.touchPosition;
+    List<mb.QueriedRenderedFeature?>? found;
+    try {
+      found = await _map?.queryRenderedFeatures(
+        mb.RenderedQueryGeometry.fromScreenBox(
+          mb.ScreenBox(
+            min: mb.ScreenCoordinate(x: at.x - reach, y: at.y - reach),
+            max: mb.ScreenCoordinate(x: at.x + reach, y: at.y + reach),
+          ),
+        ),
+        mb.RenderedQueryOptions(layerIds: [layer]),
+      );
+    } on Exception catch (e) {
+      debugPrint('Map could not be searched: $e');
+    }
+    final here = tap.point.coordinates;
     double distance(Object? f) {
       final p = _pointOf(f)!;
-      return pow(p[0] - at.longitude, 2) + pow(p[1] - at.latitude, 2) * 1.0;
+      return pow(p[0] - here.lng, 2) + pow(p[1] - here.lat, 2) * 1.0;
     }
 
-    final points = features.where((f) => _pointOf(f) != null).toList();
-    if (points.isEmpty) return null;
-    return points.reduce((a, b) => distance(a) <= distance(b) ? a : b) as Map;
+    final features = [
+      for (final f in found ?? const <mb.QueriedRenderedFeature?>[])
+        if (_pointOf(f?.queriedFeature.feature) != null)
+          f!.queriedFeature.feature,
+    ];
+    if (features.isEmpty) return null;
+    return features.reduce((a, b) => distance(a) <= distance(b) ? a : b);
   }
 
   static Place? _placeFromTile(Map<dynamic, dynamic> feature) {
@@ -496,31 +644,29 @@ class MapViewState extends State<MapView> {
   });
 
   @override
-  Widget build(BuildContext context) => MapLibreMap(
-    styleString: widget.style,
-    initialCameraPosition: _camera,
-    trackCameraPosition: true,
-    onCameraMove: (position) => _camera = position,
-    onMapCreated: (map) => _map = map,
-    onCameraMoveStarted: (reason) {
-      if (reason == CameraMoveReason.gesture) widget.onGesture();
+  Widget build(BuildContext context) => mb.MapWidget(
+    styleUri: '', // The style comes as text once the map is there.
+    viewport: _start,
+    onMapCreated: _onCreated,
+    onStyleLoadedListener: (_) => _onStyleLoaded(),
+    onCameraChangeListener: (event) {
+      final camera = event.cameraState, centre = camera.center.coordinates;
+      _centre = (
+        latitude: centre.lat.toDouble(),
+        longitude: centre.lng.toDouble(),
+      );
+      _zoom = camera.zoom;
     },
-    onStyleLoadedCallback: _onStyleLoaded,
-    myLocationEnabled: widget.showLocation,
-    myLocationRenderMode: widget.showLocation
-        ? MyLocationRenderMode.compass
-        : MyLocationRenderMode.normal,
-    onUserLocationUpdated: (location) => widget.onLocation(
-      location.position.latitude,
-      location.position.longitude,
-    ),
-    compassEnabled: widget.showCompass,
-    compassViewPosition: CompassViewPosition.topLeft,
-    compassViewMargins: const Point(16, 60),
-    // The credit is shown by the home screen, where the panel can't cover it.
-    attributionEnabled: false,
-    onMapClick: _onTap,
-    onMapLongClick: (_, at) => widget.onLongPress(at.latitude, at.longitude),
+    onMapLoadErrorListener: (error) => debugPrint('Map: ${error.message}'),
+  );
+
+  /// Only where the map opens; it isn't changed afterwards.
+  static final _start = mb.CameraViewportState(
+    center: _point((
+      latitude: Config.startLatitude,
+      longitude: Config.startLongitude,
+    )),
+    zoom: 13,
   );
 }
 

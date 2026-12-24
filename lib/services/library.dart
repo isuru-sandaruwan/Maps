@@ -71,6 +71,19 @@ class Library extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// The person's own Mapbox key, or empty.
+  String get mapboxKey => _prefs.getString('mapboxKey') ?? '';
+  set mapboxKey(String key) {
+    _prefs.setString('mapboxKey', key);
+    notifyListeners();
+  }
+
+  bool get showTraffic => _prefs.getBool('showTraffic') ?? true;
+  set showTraffic(bool on) {
+    _prefs.setBool('showTraffic', on);
+    notifyListeners();
+  }
+
   bool get buildings3d => _prefs.getBool('buildings3d') ?? true;
   set buildings3d(bool on) {
     _prefs.setBool('buildings3d', on);

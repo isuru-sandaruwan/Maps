@@ -68,6 +68,7 @@ String buildMapStyle({
   required bool night,
   bool buildings3d = true,
   bool showPlaces = true,
+  bool showTraffic = false,
 }) {
   final c = night ? MapPalette.night : MapPalette.day;
   const name = [
@@ -199,6 +200,11 @@ String buildMapStyle({
         'url': Config.tilesUrl,
         'attribution': '© OpenMapTiles © OpenStreetMap contributors',
       },
+      if (showTraffic)
+        'traffic': {
+          'type': 'vector',
+          'url': 'mapbox://mapbox.mapbox-traffic-v1',
+        },
     },
     'layers': [
       {
@@ -269,6 +275,7 @@ String buildMapStyle({
       // Every casing goes under every road, so that junctions look joined.
       ...roads.where((l) => (l['id']! as String).endsWith('-casing')),
       ...roads.where((l) => !(l['id']! as String).endsWith('-casing')),
+      if (showTraffic) _trafficLayer(night),
       layer(
         'rail',
         'line',
@@ -432,3 +439,41 @@ String buildMapStyle({
     ],
   });
 }
+
+/// Colours for how busy a road is, from free to standing still.
+const trafficColors = {
+  'low': '#22a860',
+  'moderate': '#f5a623',
+  'heavy': '#e5402f',
+  'severe': '#8f1a1a',
+};
+
+/// Mapbox's live traffic, drawn beside the middle line of each road.
+Map<String, Object> _trafficLayer(bool night) => {
+  'id': 'traffic',
+  'type': 'line',
+  'source': 'traffic',
+  'source-layer': 'traffic',
+  'minzoom': 8,
+  'layout': {'line-cap': 'round', 'line-join': 'round'},
+  'paint': {
+    'line-color': [
+      'match',
+      ['get', 'congestion'],
+      for (final MapEntry(:key, :value) in trafficColors.entries) ...[
+        key,
+        value,
+      ],
+      '#9aa3af',
+    ],
+    'line-width': [
+      'interpolate', ['exponential', 1.5], ['zoom'], //
+      8, 0.8, 13, 2, 18, 8,
+    ],
+    'line-offset': [
+      'interpolate', ['exponential', 1.5], ['zoom'], //
+      10, 0.5, 13, 1.5, 18, 8,
+    ],
+    'line-opacity': night ? 0.75 : 0.9,
+  },
+};

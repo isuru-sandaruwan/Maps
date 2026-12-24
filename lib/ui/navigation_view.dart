@@ -4,6 +4,7 @@ import '../models/place.dart';
 import '../models/trip_route.dart';
 import '../services/navigation_session.dart';
 import 'theme.dart';
+import 'trip_progress_bar.dart';
 import 'widgets.dart';
 
 /// Everything shown over the map during a trip.
@@ -32,6 +33,11 @@ class NavigationView extends StatelessWidget {
   final VoidCallback onTilt;
   final VoidCallback onExit;
 
+  RouteStop? get _nextStop {
+    final travelled = session.progress?.travelled ?? 0;
+    return session.route.stops.where((s) => s.at > travelled).firstOrNull;
+  }
+
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: session,
@@ -54,7 +60,21 @@ class NavigationView extends StatelessWidget {
                   ),
                 const SizedBox(height: 12),
                 if (session.mode.isMotor && !session.arrived)
-                  _SpeedBadge(speed: session.speed, limit: session.speedLimit),
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      _SpeedBadge(
+                        speed: session.speed,
+                        limit: session.speedLimit,
+                      ),
+                      if (_nextStop case final stop?)
+                        _StopSign(
+                          kind: stop.kind,
+                          metres: stop.at - (session.progress?.travelled ?? 0),
+                        ),
+                    ],
+                  ),
               ],
             ),
           ),
@@ -83,6 +103,28 @@ class NavigationView extends StatelessWidget {
               ],
             ),
           ),
+          // Between the turn card with its lanes and the round buttons.
+          if (!session.arrived)
+            Positioned(
+              right: 14 + (48 - TripProgressBar.width) / 2,
+              top: inset.top + 264,
+              bottom: inset.bottom + panelHeight + 192,
+              width: TripProgressBar.width,
+              child: LayoutBuilder(
+                builder: (context, box) => box.maxHeight < 90
+                    ? const SizedBox()
+                    : Align(
+                        alignment: Alignment.bottomCenter,
+                        child: SizedBox(
+                          height: box.maxHeight.clamp(0, 280),
+                          child: TripProgressBar(
+                            route: session.route,
+                            travelled: session.progress?.travelled ?? 0,
+                          ),
+                        ),
+                      ),
+              ),
+            ),
           Positioned(
             left: 14,
             bottom: inset.bottom + panelHeight + 8,
@@ -150,7 +192,7 @@ class _TurnCard extends StatelessWidget {
             child: Row(
               children: [
                 Icon(
-                  session.arrived ? Icons.flag : stepIcon(step.type),
+                  session.arrived ? Icons.flag : turnIcon(step.turn),
                   color: Colors.white,
                   size: 62,
                 ),
@@ -383,25 +425,23 @@ class _TripPanel extends StatelessWidget {
   }
 }
 
-/// The arrow for one of Valhalla's manoeuvre numbers.
-IconData stepIcon(int type) => switch (type) {
-  4 || 5 || 6 => Icons.flag,
-  9 => Icons.turn_slight_right,
-  10 => Icons.turn_right,
-  11 => Icons.turn_sharp_right,
-  12 => Icons.u_turn_right,
-  13 => Icons.u_turn_left,
-  14 => Icons.turn_sharp_left,
-  15 => Icons.turn_left,
-  16 => Icons.turn_slight_left,
-  18 || 20 => Icons.ramp_right,
-  19 || 21 => Icons.ramp_left,
-  23 => Icons.fork_right,
-  24 => Icons.fork_left,
-  25 || 37 || 38 => Icons.merge,
-  26 || 27 => Icons.roundabout_right,
-  28 || 29 => Icons.directions_boat,
-  _ => Icons.straight,
+IconData turnIcon(Turn turn) => switch (turn) {
+  Turn.straight => Icons.straight,
+  Turn.slightRight => Icons.turn_slight_right,
+  Turn.right => Icons.turn_right,
+  Turn.sharpRight => Icons.turn_sharp_right,
+  // Traffic keeps left here, so a U-turn goes to the right.
+  Turn.uTurn => Icons.u_turn_right,
+  Turn.sharpLeft => Icons.turn_sharp_left,
+  Turn.left => Icons.turn_left,
+  Turn.slightLeft => Icons.turn_slight_left,
+  Turn.rampRight => Icons.ramp_right,
+  Turn.rampLeft => Icons.ramp_left,
+  Turn.forkRight => Icons.fork_right,
+  Turn.forkLeft => Icons.fork_left,
+  Turn.merge => Icons.merge,
+  Turn.roundabout => Icons.roundabout_right,
+  Turn.arrive => Icons.flag,
 };
 
 IconData laneIcon(RouteLane lane) {
@@ -416,4 +456,63 @@ IconData laneIcon(RouteLane lane) {
   if (way & 128 != 0) return Icons.turn_sharp_right;
   if (way & 256 != 0) return Icons.u_turn_right;
   return Icons.straight;
+}
+
+/// A green road sign with the distance to the next toll gate or rest area.
+class _StopSign extends StatelessWidget {
+  const _StopSign({required this.kind, required this.metres});
+
+  final StopKind kind;
+  final double metres;
+
+  @override
+  Widget build(BuildContext context) {
+    final toll = kind == StopKind.toll;
+    return Container(
+      margin: const EdgeInsets.only(right: 2),
+      padding: const EdgeInsets.all(2),
+      decoration: BoxDecoration(
+        color: const Color(0xFF128A4A),
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+        decoration: BoxDecoration(
+          border: Border.all(color: Colors.white70),
+          borderRadius: BorderRadius.circular(6),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              formatDistance(metres),
+              style: const TextStyle(
+                color: Colors.white,
+                fontSize: 18,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+            const SizedBox(width: 14),
+            if (toll)
+              const Text(
+                'TOLL',
+                style: TextStyle(
+                  color: Colors.white,
+                  fontSize: 14,
+                  fontWeight: FontWeight.w700,
+                  letterSpacing: 1,
+                ),
+              )
+            else
+              const Icon(
+                Icons.local_parking,
+                color: Colors.white,
+                size: 24,
+                semanticLabel: 'Rest area',
+              ),
+          ],
+        ),
+      ),
+    );
+  }
 }

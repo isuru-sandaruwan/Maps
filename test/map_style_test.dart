@@ -19,5 +19,10 @@ void main() {
     );
     expect(plain, contains('building'));
     expect(plain, isNot(contains(poiLayerId)));
+    expect(plain, isNot(contains('traffic')));
+    final busy = ids(buildMapStyle(night: false, showTraffic: true));
+    // On the roads, under their names.
+    expect(busy.indexOf('traffic'), greaterThan(busy.indexOf('road-motorway')));
+    expect(busy.indexOf('traffic'), lessThan(busy.indexOf('road-name')));
   });
 }

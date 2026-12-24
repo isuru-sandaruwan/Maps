@@ -50,6 +50,7 @@ android {
 
     buildTypes {
         release {
+            proguardFiles("proguard-rules.pro")
             signingConfig = signingConfigs.getByName(if (keyFile.exists()) "release" else "debug")
         }
     }
@@ -59,6 +60,11 @@ kotlin {
     compilerOptions {
         jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17
     }
+}
+
+dependencies {
+    // The same release as the mapbox_maps_flutter package: they share native code.
+    implementation("com.mapbox.navigationcore:navigation-ndk27:3.37.1")
 }
 
 flutter {

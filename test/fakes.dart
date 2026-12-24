@@ -2,38 +2,47 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:geolocator/geolocator.dart';
-import 'package:http/http.dart' as http;
-import 'package:http/testing.dart';
 import 'package:maps/models/trip_route.dart';
 import 'package:maps/services/navigation_session.dart';
+import 'package:maps/services/route_service.dart';
 
-/// A real answer of the route server: Colombo Fort to Cinnamon Gardens, with
-/// two alternatives.
-String get routeJson => File('test/data/colombo_route.json').readAsStringSync();
+/// Colombo Fort to Cinnamon Gardens, with two alternatives. The roads, times,
+/// lanes and speed limits are real. The traffic, toll gate and rest area
+/// are made up, and the text was
+/// rewritten into Mapbox's format, because no Mapbox key is used here.
+List<String> get routeTexts => [
+  for (final route in jsonDecode(
+    File('test/data/colombo_routes.json').readAsStringSync(),
+  ) as List)
+    jsonEncode(route),
+];
 
-List<TripRoute> colomboRoutes() {
-  final json = jsonDecode(routeJson) as Map<String, dynamic>;
-  return [
-    TripRoute.fromValhalla(json['trip'] as Map<String, dynamic>),
-    for (final other in json['alternates'] as List)
-      TripRoute.fromValhalla(
-        (other as Map<String, dynamic>)['trip'] as Map<String, dynamic>,
-      ),
-  ];
+List<TripRoute> colomboRoutes() => [
+  for (final text in routeTexts)
+    TripRoute.fromMapbox(jsonDecode(text) as Map<String, dynamic>),
+];
+
+class FakeRoutes implements RouteService {
+  FakeRoutes([this.answer]);
+
+  /// What to answer instead of [colomboRoutes].
+  List<TripRoute> Function()? answer;
+  final asked = <({TravelMode mode, bool alternatives, double? heading})>[];
+
+  @override
+  Future<List<TripRoute>> routes(
+    GeoPoint from,
+    GeoPoint to, {
+    TravelMode mode = TravelMode.driving,
+    bool avoidTolls = false,
+    bool avoidHighways = false,
+    bool alternatives = true,
+    double? heading,
+  }) async {
+    asked.add((mode: mode, alternatives: alternatives, heading: heading));
+    return (answer ?? colomboRoutes)();
+  }
 }
-
-MockClient routeServer({List<Map<String, dynamic>>? asked}) =>
-    MockClient((request) async {
-      final limits = request.url.path.endsWith('trace_attributes');
-      if (!limits) {
-        asked?.add(jsonDecode(request.body) as Map<String, dynamic>);
-      }
-      final file = limits ? 'colombo_speed_limits' : 'colombo_route';
-      return http.Response.bytes(
-        File('test/data/$file.json').readAsBytesSync(),
-        200,
-      );
-    });
 
 class FakeSpeaker implements Speaker {
   final said = <String>[];
@@ -52,6 +61,10 @@ class FakeLocation extends GeolocatorPlatform {
 
   @override
   Future<bool> isLocationServiceEnabled() async => true;
+
+  @override
+  Stream<Position> getPositionStream({LocationSettings? locationSettings}) =>
+      const Stream.empty();
 
   @override
   Future<Position> getCurrentPosition({

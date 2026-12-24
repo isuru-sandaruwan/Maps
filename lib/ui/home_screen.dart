@@ -70,6 +70,7 @@ class _HomeScreenState extends State<HomeScreen> {
   bool _showLocation = false;
   bool _tilted = false;
   GeoPoint? _me;
+  StreamSubscription<Position>? _positions;
 
   late final _planner = TripPlanner(widget.routes, locate: _locate)
     ..addListener(_onPlan);
@@ -94,6 +95,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
   @override
   void dispose() {
+    unawaited(_positions?.cancel());
     _trip?.dispose();
     _planner.dispose();
     _sheet.dispose();
@@ -167,6 +169,14 @@ class _HomeScreenState extends State<HomeScreen> {
           );
       final me = (latitude: position.latitude, longitude: position.longitude);
       if (mounted) setState(() => _me = me);
+      // Keeps the distances to places right on the move.
+      _positions ??=
+          Geolocator.getPositionStream(
+            locationSettings: const LocationSettings(distanceFilter: 25),
+          ).listen(
+            (p) => _me = (latitude: p.latitude, longitude: p.longitude),
+            onError: (_) {},
+          );
       return me;
     } on Object {
       _say('Your location could not be found. Try again outdoors.');
@@ -407,13 +417,13 @@ class _HomeScreenState extends State<HomeScreen> {
         : 16.7;
     // The arrow stands low on the screen, to show more of the road ahead.
     final height = MediaQuery.sizeOf(context).height;
-    unawaited(map.setTopPadding(height * (2 * _arrowAt - 1)));
     unawaited(
       map.follow(
         progress?.point ?? points.first,
         bearing: progress?.bearing ?? bearingBetween(points[0], points[1]),
         zoom: zoom,
         tilted: _tripTilted,
+        top: height * (2 * _arrowAt - 1),
       ),
     );
   }
@@ -434,8 +444,6 @@ class _HomeScreenState extends State<HomeScreen> {
       _following = false;
       _overview = true;
     });
-    await map?.setTopPadding(0);
-    await map?.flatten();
     await map?.fitPoints(
       trip.route.points.skip(trip.progress?.segment ?? 0).toList(),
       NavigationView.panelHeight,
@@ -461,7 +469,6 @@ class _HomeScreenState extends State<HomeScreen> {
       _setTab(_Tab.explore);
     }
     final map = _map.currentState;
-    await map?.setTopPadding(0);
     await map?.flatten();
   }
 
@@ -539,6 +546,7 @@ class _HomeScreenState extends State<HomeScreen> {
                           night: night,
                           buildings3d: library.buildings3d,
                           showPlaces: library.showPlaces,
+                          showTraffic: library.showTraffic,
                         ),
                         showPlaces: library.showPlaces,
                         showLocation: _showLocation && trip == null,
@@ -568,6 +576,11 @@ class _HomeScreenState extends State<HomeScreen> {
                                 bearing: progress.bearing,
                               ),
                         showCompass: trip == null,
+                        creditBottom: trip == null
+                            ? _middle * box.maxHeight + 36
+                            : NavigationView.panelHeight +
+                                  MediaQuery.paddingOf(context).bottom +
+                                  30,
                         onGesture: () => _setFollowing(false),
                         onPlaceTap: (place) {
                           if (_trip == null) _openPlace(place);
@@ -578,8 +591,6 @@ class _HomeScreenState extends State<HomeScreen> {
                         onLongPress: (latitude, longitude) {
                           if (_trip == null) _dropPin(latitude, longitude);
                         },
-                        onLocation: (latitude, longitude) =>
-                            _me = (latitude: latitude, longitude: longitude),
                       )
                     : const SizedBox(),
               ),
@@ -621,6 +632,16 @@ class _HomeScreenState extends State<HomeScreen> {
                         icon: Icons.layers_outlined,
                         tooltip: 'Map layers',
                         onPressed: _showLayers,
+                      ),
+                      const SizedBox(height: 10),
+                      MapButton(
+                        icon: Icons.traffic,
+                        tooltip: library.showTraffic
+                            ? 'Hide live traffic'
+                            : 'Show live traffic',
+                        active: library.showTraffic,
+                        onPressed: () =>
+                            library.showTraffic = !library.showTraffic,
                       ),
                     ],
                   ),
@@ -920,6 +941,12 @@ class _HomeScreenState extends State<HomeScreen> {
                 title: const Text('3D buildings'),
                 value: library.buildings3d,
                 onChanged: (on) => library.buildings3d = on,
+              ),
+              SwitchListTile(
+                secondary: const Icon(Icons.traffic),
+                title: const Text('Live traffic'),
+                value: library.showTraffic,
+                onChanged: (on) => library.showTraffic = on,
               ),
               SwitchListTile(
                 secondary: const Icon(Icons.storefront),

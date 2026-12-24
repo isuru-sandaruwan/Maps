@@ -31,12 +31,12 @@ double angleBetween(double a, double b) {
   return d > 180 ? 360 - d : d;
 }
 
-/// How to travel, with the name the route server uses for it.
+/// How to travel, with Mapbox's name for it. Mapbox has none for motorbikes.
 enum TravelMode {
-  driving('auto', 'Drive'),
-  motorcycle('motorcycle', 'Motorbike'),
-  cycling('bicycle', 'Cycle'),
-  walking('pedestrian', 'Walk');
+  driving('driving-traffic', 'Drive'),
+  motorcycle('driving-traffic', 'Motorbike'),
+  cycling('cycling', 'Cycle'),
+  walking('walking', 'Walk');
 
   const TravelMode(this.code, this.label);
   final String code;
@@ -44,6 +44,33 @@ enum TravelMode {
 
   bool get isMotor => this == driving || this == motorcycle;
 }
+
+/// What to do at an instruction.
+enum Turn {
+  straight,
+  slightRight,
+  right,
+  sharpRight,
+  uTurn,
+  sharpLeft,
+  left,
+  slightLeft,
+  rampRight,
+  rampLeft,
+  forkRight,
+  forkLeft,
+  merge,
+  roundabout,
+  arrive,
+}
+
+/// How busy a stretch of road is now.
+enum Traffic { unknown, low, moderate, heavy, severe }
+
+enum StopKind { toll, restArea }
+
+/// A toll gate or rest area on the way, in metres from the start.
+typedef RouteStop = ({StopKind kind, double at});
 
 /// One lane of the road before a turn.
 class RouteLane {
@@ -61,21 +88,19 @@ class RouteLane {
 /// One instruction, given where it has to be followed.
 class RouteStep {
   const RouteStep({
-    required this.type,
+    required this.turn,
     required this.instruction,
     required this.streets,
     required this.start,
     required this.length,
     required this.seconds,
-    this.alert,
-    this.now,
-    this.after,
     this.lanes = const [],
     this.roundaboutExit,
   });
 
-  /// Valhalla's number for the kind of manoeuvre, such as 10 for a right turn.
-  final int type;
+  final Turn turn;
+
+  /// Shown, and spoken before the turn.
   final String instruction;
   final List<String> streets;
 
@@ -85,15 +110,10 @@ class RouteStep {
   /// Metres and seconds from this instruction to the next one.
   final double length;
   final double seconds;
-
-  /// Spoken well before, right before, and after the manoeuvre.
-  final String? alert;
-  final String? now;
-  final String? after;
   final List<RouteLane> lanes;
   final int? roundaboutExit;
 
-  bool get isDestination => type >= 4 && type <= 6;
+  bool get isDestination => turn == Turn.arrive;
 }
 
 class TripRoute {
@@ -101,24 +121,37 @@ class TripRoute {
     required this.points,
     required this.steps,
     required this.seconds,
+    this.usualSeconds,
+    this.traffic = const [],
+    this.limits = const [],
+    this.stops = const [],
     this.hasToll = false,
-    this.hasHighway = false,
     this.hasFerry = false,
   }) : along = _measure(points);
 
   final List<GeoPoint> points;
   final List<RouteStep> steps;
 
-  /// Travel time without live traffic.
+  /// Travel time in the traffic there is now, and in the usual traffic.
   final double seconds;
+  final double? usualSeconds;
+
+  /// Traffic, and speed limits in km/h, from each of [points] to the next.
+  /// Empty when nothing is known.
+  final List<Traffic> traffic;
+  final List<int?> limits;
+
+  /// In the order they are passed.
+  final List<RouteStop> stops;
   final bool hasToll;
-  final bool hasHighway;
   final bool hasFerry;
 
   /// Metres from the start to each of [points].
   final List<double> along;
 
   double get length => along.last;
+
+  bool get hasTraffic => traffic.any((t) => t != Traffic.unknown);
 
   /// The road that most of the route is on.
   String get via {
@@ -144,50 +177,152 @@ class TripRoute {
     ];
   }
 
-  /// Reads the `trip` object of a Valhalla answer.
-  factory TripRoute.fromValhalla(Map<String, dynamic> trip) {
-    final leg = (trip['legs'] as List).first as Map<String, dynamic>;
-    final summary = trip['summary'] as Map<String, dynamic>;
-    final points = decodePolyline(leg['shape'] as String);
+  /// Reads a route of Mapbox's Directions API, with lines in six decimals.
+  factory TripRoute.fromMapbox(Map<String, dynamic> json) {
+    final points = decodePolyline(json['geometry'] as String);
     if (points.length < 2) throw const FormatException('Route has no shape');
     final along = _measure(points);
-    final steps = [
-      for (final m in (leg['maneuvers'] as List).cast<Map<String, dynamic>>())
+    final leg = (json['legs'] as List).first as Map<String, dynamic>;
+    final raw = (leg['steps'] as List).cast<Map<String, dynamic>>();
+
+    // The line of the route is the lines of its steps joined together.
+    final starts = <int>[];
+    var index = 0;
+    for (final step in raw) {
+      starts.add(math.min(index, points.length - 1));
+      // The last step is the destination, whose line is one point twice.
+      if (starts.length == raw.length) break;
+      index += math.max(
+        0,
+        decodePolyline(step['geometry'] as String).length - 1,
+      );
+    }
+    if (index != points.length - 1) {
+      throw const FormatException('Steps do not match the route');
+    }
+
+    final steps = <RouteStep>[];
+    final stops = <RouteStop>[];
+    var hasToll = false, hasFerry = false;
+    for (final (i, step) in raw.indexed) {
+      final maneuver = step['maneuver'] as Map<String, dynamic>;
+      final crossings = (step['intersections'] as List? ?? const [])
+          .cast<Map<String, dynamic>>();
+      for (final crossing in crossings) {
+        final classes = crossing['classes'] as List? ?? const [];
+        hasToll |= classes.contains('toll');
+        final kind = crossing['toll_collection'] != null
+            ? StopKind.toll
+            : crossing['rest_stop'] != null
+            ? StopKind.restArea
+            : null;
+        final point = (crossing['geometry_index'] as num?)?.toInt();
+        if (kind != null && point != null && point < points.length) {
+          stops.add((kind: kind, at: along[point]));
+          hasToll |= kind == StopKind.toll;
+        }
+      }
+      hasFerry |= step['mode'] == 'ferry';
+      final start = along[starts[i]];
+      final end = i + 1 < raw.length ? along[starts[i + 1]] : along.last;
+      final modifier = maneuver['modifier'] as String?;
+      steps.add(
         RouteStep(
-          type: (m['type'] as num).toInt(),
-          instruction: m['instruction'] as String? ?? '',
-          streets:
-              ((m['begin_street_names'] ?? m['street_names']) as List? ??
-                      const [])
-                  .cast<String>(),
-          start: along[(m['begin_shape_index'] as num).toInt()],
-          length:
-              along[(m['end_shape_index'] as num).toInt()] -
-              along[(m['begin_shape_index'] as num).toInt()],
-          seconds: (m['time'] as num).toDouble(),
-          alert: m['verbal_transition_alert_instruction'] as String?,
-          now: m['verbal_pre_transition_instruction'] as String?,
-          after: m['verbal_post_transition_instruction'] as String?,
-          roundaboutExit: (m['roundabout_exit_count'] as num?)?.toInt(),
+          turn: _turn(maneuver['type'] as String? ?? '', modifier),
+          instruction: maneuver['instruction'] as String? ?? '',
+          streets: {
+            for (final key in ['ref', 'name'])
+              if (step[key] case final String text when text.isNotEmpty)
+                ...text.split(';').map((s) => s.trim()),
+          }.toList(),
+          start: start,
+          length: end - start,
+          seconds: (step['duration'] as num).toDouble(),
+          roundaboutExit: (maneuver['exit'] as num?)?.toInt(),
           lanes: [
             for (final lane
-                in (m['lanes'] as List? ?? const [])
+                in (crossings.firstOrNull?['lanes'] as List? ?? const [])
                     .cast<Map<String, dynamic>>())
-              RouteLane(
-                (lane['directions'] as num? ?? 0).toInt(),
-                ((lane['active'] ?? lane['valid'] ?? 0) as num).toInt(),
-              ),
+              _lane(lane, modifier),
           ],
         ),
-    ];
+      );
+    }
+
+    final notes = leg['annotation'] as Map<String, dynamic>? ?? const {};
+    List<T> perSegment<T>(String key, T Function(Object?) read) {
+      final list = notes[key] as List? ?? const [];
+      return list.length == points.length - 1
+          ? [for (final item in list) read(item)]
+          : const [];
+    }
+
     return TripRoute(
       points: points,
       steps: steps,
-      seconds: (summary['time'] as num).toDouble(),
-      hasToll: summary['has_toll'] == true,
-      hasHighway: summary['has_highway'] == true,
-      hasFerry: summary['has_ferry'] == true,
+      seconds: (json['duration'] as num).toDouble(),
+      usualSeconds: (json['duration_typical'] as num?)?.toDouble(),
+      traffic: perSegment(
+        'congestion',
+        (c) => Traffic.values.asNameMap()[c] ?? Traffic.unknown,
+      ),
+      limits: perSegment('maxspeed', _kmh),
+      stops: stops..sort((a, b) => a.at.compareTo(b.at)),
+      hasToll: hasToll,
+      hasFerry: hasFerry,
     );
+  }
+
+  static int? _kmh(Object? limit) => switch (limit) {
+    {'speed': final num speed, 'unit': 'mph'} => (speed * 1.609344).round(),
+    {'speed': final num speed} => speed.round(),
+    _ => null,
+  };
+
+  static const _directions = {
+    'straight': 2,
+    'sharp left': 4,
+    'left': 8,
+    'slight left': 16,
+    'slight right': 32,
+    'right': 64,
+    'sharp right': 128,
+    'uturn': 256,
+  };
+
+  static RouteLane _lane(Map<String, dynamic> lane, String? modifier) {
+    final ways = (lane['indications'] as List? ?? const []).cast<String>();
+    final use = lane['valid'] == true;
+    final way = lane['valid_indication'] as String?;
+    return RouteLane(
+      ways.fold(0, (sum, w) => sum | (_directions[w] ?? 0)),
+      use ? _directions[way ?? modifier] ?? _directions['straight']! : 0,
+    );
+  }
+
+  static Turn _turn(String type, String? modifier) {
+    final left = modifier?.endsWith('left') ?? false;
+    final right = modifier?.endsWith('right') ?? false;
+    return switch (type) {
+      'arrive' => Turn.arrive,
+      'depart' => Turn.straight,
+      'merge' => Turn.merge,
+      'on ramp' || 'off ramp' when left => Turn.rampLeft,
+      'on ramp' || 'off ramp' when right => Turn.rampRight,
+      'fork' when left => Turn.forkLeft,
+      'fork' when right => Turn.forkRight,
+      'roundabout' || 'rotary' => Turn.roundabout,
+      _ => switch (modifier) {
+        'uturn' => Turn.uTurn,
+        'sharp left' => Turn.sharpLeft,
+        'left' => Turn.left,
+        'slight left' => Turn.slightLeft,
+        'slight right' => Turn.slightRight,
+        'right' => Turn.right,
+        'sharp right' => Turn.sharpRight,
+        _ => Turn.straight,
+      },
+    };
   }
 }
 

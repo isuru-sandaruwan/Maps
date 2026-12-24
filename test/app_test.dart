@@ -8,8 +8,8 @@ import 'package:http/testing.dart';
 import 'package:maps/main.dart';
 import 'package:maps/services/library.dart';
 import 'package:maps/services/place_service.dart';
-import 'package:maps/services/route_service.dart';
 import 'package:maps/services/route_tracker.dart';
+import 'package:maps/ui/trip_progress_bar.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -20,11 +20,15 @@ void main() {
   late FakeSpeaker speaker;
   late StreamController<Fix> fixes;
 
-  Future<void> open(WidgetTester tester, {int status = 200}) async {
+  Future<void> open(
+    WidgetTester tester, {
+    int status = 200,
+    String key = 'pk.test.key',
+  }) async {
     tester.view.physicalSize = const Size(1080, 2340);
     tester.view.devicePixelRatio = 3;
     addTearDown(tester.view.reset);
-    SharedPreferences.setMockInitialValues({});
+    SharedPreferences.setMockInitialValues({'mapboxKey': key});
     library = Library(await SharedPreferences.getInstance());
     final client = MockClient((request) async {
       if (status != 200) return http.Response('', status);
@@ -67,7 +71,7 @@ void main() {
     GeolocatorPlatform.instance = FakeLocation();
     await tester.pumpWidget(
       MapsApp(
-        routes: RouteService(client: routeServer()),
+        routes: FakeRoutes(),
         fixes: () => fixes.stream,
         speaker: speaker,
         library: library,
@@ -131,18 +135,22 @@ void main() {
     await tester.tap(find.text('Fort Cafe'));
     await tester.pumpAndSettle();
     expect(find.text('14 min'), findsOneWidget); // The best route's time.
+    expect(find.textContaining('usually 10 min'), findsOneWidget);
+    expect(find.text('Times include the traffic now.'), findsOneWidget);
 
     await tester.ensureVisible(find.text('Start'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Start'));
     await tester.pumpAndSettle();
-    expect(speaker.said.first, startsWith('Drive west.'));
+    expect(speaker.said.first, startsWith('Drive west'));
 
     final route = colomboRoutes().first;
     fixes.add(Fix(route.points[30], speed: 10));
     await tester.pumpAndSettle();
     expect(find.text('36'), findsOneWidget); // km/h
     expect(find.text('60'), findsOneWidget); // The limit there.
+    expect(find.byType(TripProgressBar), findsOneWidget);
+    expect(find.text('TOLL'), findsOneWidget);
 
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
@@ -150,5 +158,22 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Explore'), findsOneWidget);
     expect(fixes.hasListener, isFalse);
+  });
+
+  testWidgets('asks for a public Mapbox key first', (tester) async {
+    await open(tester, key: '');
+    Future<void> enter(String key) async {
+      await tester.enterText(find.byType(TextField), key);
+      await tester.tap(find.text('Save'));
+      await tester.pumpAndSettle();
+    }
+
+    await enter('sk.abc.def');
+    expect(find.textContaining('secret key'), findsOneWidget);
+    await enter('hello');
+    expect(find.textContaining('starts with pk. and'), findsOneWidget);
+    await enter(' pk.abc.d-f_1 ');
+    expect(find.text('Where to?'), findsOneWidget);
+    expect(library.mapboxKey, 'pk.abc.d-f_1');
   });
 }
