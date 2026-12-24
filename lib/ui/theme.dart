@@ -13,13 +13,15 @@ ThemeData buildTheme(Brightness brightness) {
       ).copyWith(
         primary: dark ? const Color(0xFF5B95FF) : accentBlue,
         onPrimary: Colors.white,
-        surface: dark ? const Color(0xFF1B1D21) : const Color(0xFFF1F3F5),
+        surface: dark ? const Color(0xFF1B1D21) : const Color(0xFFDCE2E9),
         // Search field, chips and cards on a panel.
-        surfaceContainer: dark ? const Color(0xFF2A2D33) : Colors.white,
+        surfaceContainer: dark
+            ? const Color(0xFF2A2D33)
+            : const Color(0xFFEBEFF4),
         onSurface: dark ? const Color(0xFFECEEF2) : const Color(0xFF191B1F),
         onSurfaceVariant: dark
             ? const Color(0xFFA2A8B3)
-            : const Color(0xFF666D79),
+            : const Color(0xFF535B68),
       );
   return ThemeData(
     colorScheme: scheme,

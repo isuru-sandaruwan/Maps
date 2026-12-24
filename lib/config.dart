@@ -32,7 +32,7 @@ abstract final class Config {
     defaultValue: 'https://valhalla1.openstreetmap.de',
   );
 
-  static const userAgent = 'MapsAndroidApp/0.2';
+  static const userAgent = 'MapsAndroidApp/0.3';
 
   /// Where the map opens before the phone's location is known: Colombo.
   static const startLatitude = 6.9271;

@@ -11,12 +11,9 @@ OpenStreetMap data, with turn-by-turn navigation inside the app.
 - Routes by car, motorbike, bicycle and on foot, with alternatives
 - Navigation with voice, lanes, speed limits and automatic new routes. It goes
   on while the screen is off
-- Buttons that open the same place in Google Maps for live traffic, bus times,
-  reviews and Street View
 
-Google's terms don't allow an app like this to show Google's own data, so
-those features open the Google Maps app, and
-arrival times in this app don't include live traffic. The links are free and need no key.
+The app never sends you to another map app. It doesn't show live traffic, bus
+times, reviews or Street View, and arrival times don't include live traffic.
 
 ## Build
 
@@ -36,8 +33,7 @@ installs an update over the old app when both were signed with the same key.
 
 `lib/config.dart` lists the free public servers the app uses: OpenFreeMap for
 the map, Photon for search, Overpass for nearby places and Valhalla (run by
-FOSSGIS) for routes. They have fair-use
-limits, so use your own servers before giving the app to many people.
+FOSSGIS) for routes. They have fair-use limits, so use your own servers before giving the app to many people.
 
 Map data © OpenStreetMap contributors, under the
 [Open Database Licence](https://www.openstreetmap.org/copyright).

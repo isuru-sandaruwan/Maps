@@ -69,7 +69,8 @@ class MePage extends StatelessWidget {
               'Map data © OpenStreetMap contributors, available under the '
               'Open Database Licence: openstreetmap.org/copyright\n'
               'Map tiles © OpenMapTiles, served by OpenFreeMap.\n'
-              'Search by Photon. Nearby places by Overpass API.',
+              'Search by Photon. Nearby places by Overpass API.\n'
+              'Routes by Valhalla, served by FOSSGIS.',
         ),
       ),
     ],

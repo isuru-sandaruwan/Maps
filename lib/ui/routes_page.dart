@@ -2,10 +2,8 @@ import 'package:material_ui/material_ui.dart';
 
 import '../models/place.dart';
 import '../models/trip_route.dart';
-import '../services/google_maps.dart';
 import '../services/library.dart';
 import '../services/trip_planner.dart';
-import 'open_link.dart';
 import 'theme.dart';
 import 'widgets.dart';
 
@@ -183,16 +181,6 @@ class RoutesPage extends StatelessWidget {
           ],
         ),
       ),
-    ListTile(
-      dense: true,
-      leading: const Icon(Icons.directions_bus_outlined),
-      title: const Text(
-        'Buses and trains in Google Maps',
-        style: TextStyle(fontSize: 15),
-      ),
-      trailing: const Icon(Icons.open_in_new, size: 18),
-      onTap: () => openLink(context, GoogleMapsLink.transit(to)),
-    ),
   ];
 
   Widget _routeCard(ColorScheme colors, int index, TripRoute route) {

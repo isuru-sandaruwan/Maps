@@ -2,7 +2,6 @@ import 'package:material_ui/material_ui.dart';
 import 'package:share_plus/share_plus.dart';
 
 import '../models/place.dart';
-import '../services/google_maps.dart';
 import '../services/library.dart';
 import 'open_link.dart';
 
@@ -138,17 +137,6 @@ class PlaceDetails extends StatelessWidget {
           Icons.my_location,
           '${place.latitude.toStringAsFixed(5)}, '
           '${place.longitude.toStringAsFixed(5)}',
-        ),
-        const Divider(),
-        _Link(
-          Icons.reviews_outlined,
-          'Reviews and photos in Google Maps',
-          GoogleMapsLink.reviews(place),
-        ),
-        _Link(
-          Icons.streetview,
-          'Street View in Google Maps',
-          GoogleMapsLink.streetView(place),
         ),
         const Divider(),
         _SetAs(

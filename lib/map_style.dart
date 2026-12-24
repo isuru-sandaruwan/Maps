@@ -26,20 +26,20 @@ class MapPalette {
   final String text, minorText, waterText, halo;
 
   static const day = MapPalette(
-    land: '#eef0f3',
-    built: '#e8ebef',
-    green: '#d3ead1',
-    water: '#b3d8f6',
-    building: '#dde1e7',
-    road: '#ffffff',
-    roadCasing: '#d3d8df',
-    mainRoad: '#ffe3a3',
-    mainRoadCasing: '#efc566',
-    rail: '#c3c9d2',
+    land: '#d9dfe6',
+    built: '#d2d9e1',
+    green: '#bddbbd',
+    water: '#93c3e8',
+    building: '#c4ccd6',
+    road: '#f1f4f7',
+    roadCasing: '#b4bdc9',
+    mainRoad: '#f8d78c',
+    mainRoadCasing: '#d9ac4b',
+    rail: '#a4adba',
     text: '#2b3038',
-    minorText: '#687180',
-    waterText: '#4a86b8',
-    halo: '#ffffff',
+    minorText: '#525b69',
+    waterText: '#2f6897',
+    halo: '#eef1f5',
   );
 
   static const night = MapPalette(

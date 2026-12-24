@@ -10,7 +10,6 @@ import '../map_style.dart';
 import '../models/category.dart';
 import '../models/place.dart';
 import '../models/trip_route.dart';
-import '../services/google_maps.dart';
 import '../services/library.dart';
 import '../services/navigation_session.dart';
 import '../services/place_service.dart';
@@ -20,7 +19,6 @@ import '../services/trip_planner.dart';
 import 'map_view.dart';
 import 'me_page.dart';
 import 'navigation_view.dart';
-import 'open_link.dart';
 import 'place_details.dart';
 import 'routes_page.dart';
 import 'search_screen.dart';
@@ -623,19 +621,6 @@ class _HomeScreenState extends State<HomeScreen> {
                         icon: Icons.layers_outlined,
                         tooltip: 'Map layers',
                         onPressed: _showLayers,
-                      ),
-                      const SizedBox(height: 10),
-                      MapButton(
-                        icon: Icons.traffic,
-                        tooltip: 'Live traffic in Google Maps',
-                        onPressed: () => openLink(
-                          context,
-                          GoogleMapsLink.traffic(
-                            _centre.latitude,
-                            _centre.longitude,
-                            _map.currentState?.zoom ?? 13,
-                          ),
-                        ),
                       ),
                     ],
                   ),

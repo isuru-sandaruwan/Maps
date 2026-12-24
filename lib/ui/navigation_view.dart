@@ -187,7 +187,7 @@ class _TurnCard extends StatelessWidget {
           ),
           if (showLanes)
             Container(
-              color: Colors.white,
+              color: const Color(0xFFDCE2E9),
               width: double.infinity,
               padding: const EdgeInsets.symmetric(vertical: 7),
               child: Row(
