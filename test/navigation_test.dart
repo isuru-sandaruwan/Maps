@@ -255,6 +255,8 @@ void main() {
       );
       expect(session.route.points, all[0].points);
       expect(session.progress!.secondsLeft, greaterThan(all[0].seconds));
+      // The bar goes on from where it was.
+      expect(session.travelledBefore, closeTo(all[0].along[3], 1));
       expect(speaker.said, isNot(contains(contains('faster route'))));
     });
 

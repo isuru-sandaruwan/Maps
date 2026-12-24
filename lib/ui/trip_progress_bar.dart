@@ -19,6 +19,7 @@ class TripProgressBar extends StatelessWidget {
     super.key,
     required this.route,
     required this.travelled,
+    this.before = 0,
   });
 
   static const width = 24.0;
@@ -28,27 +29,32 @@ class TripProgressBar extends StatelessWidget {
   /// Metres along [route].
   final double travelled;
 
+  /// Metres travelled before [route] started.
+  final double before;
+
   @override
   Widget build(BuildContext context) {
-    final share = route.length <= 0
+    final whole = before + route.length;
+    final share = whole <= 0
         ? 0.0
-        : (travelled / route.length).clamp(0.0, 1.0);
+        : ((before + travelled) / whole).clamp(0.0, 1.0);
     return Semantics(
       label: 'Trip progress',
       value: '${(share * 100).round()} percent',
       child: CustomPaint(
         size: const Size(width, double.infinity),
-        painter: _BarPainter(route, share),
+        painter: _BarPainter(route, share, before),
       ),
     );
   }
 }
 
 class _BarPainter extends CustomPainter {
-  _BarPainter(this.route, this.share);
+  _BarPainter(this.route, this.share, this.before);
 
   final TripRoute route;
   final double share;
+  final double before;
 
   static const _arrow = 11.0; // Half the height of the arrow's circle.
 
@@ -75,15 +81,15 @@ class _BarPainter extends CustomPainter {
         ..isAntiAlias = false, // No thin gaps between the pieces.
     );
     fill(0, 1, trafficColor(Traffic.unknown));
-    final traffic = route.traffic;
+    final traffic = route.traffic, whole = before + route.length;
     for (var i = 0; i < traffic.length;) {
       var end = i + 1;
       while (end < traffic.length && traffic[end] == traffic[i]) {
         end++;
       }
       fill(
-        route.along[i] / route.length,
-        route.along[end] / route.length,
+        (before + route.along[i]) / whole,
+        (before + route.along[end]) / whole,
         trafficColor(traffic[i]),
       );
       i = end;
@@ -107,5 +113,7 @@ class _BarPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_BarPainter old) =>
-      old.share != share || !identical(old.route, route);
+      old.share != share ||
+      old.before != before ||
+      !identical(old.route, route);
 }

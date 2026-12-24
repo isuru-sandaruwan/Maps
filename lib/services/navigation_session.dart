@@ -119,6 +119,10 @@ class NavigationSession extends ChangeNotifier {
   TripRoute get route => _tracker.route;
   Progress? progress;
 
+  /// Metres travelled on earlier routes of this trip. A new route starts where
+  /// the phone is, so its own progress starts at zero again.
+  double travelledBefore = 0;
+
   /// Metres per second.
   double speed = 0;
   bool muted = false;
@@ -150,6 +154,7 @@ class NavigationSession extends ChangeNotifier {
   }
 
   void _follow(TripRoute route) {
+    travelledBefore += progress?.travelled ?? 0;
     _tracker = RouteTracker(route, mode);
     _nextRefresh = _clock().add(_refreshEvery);
   }

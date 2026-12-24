@@ -120,6 +120,7 @@ class NavigationView extends StatelessWidget {
                           child: TripProgressBar(
                             route: session.route,
                             travelled: session.progress?.travelled ?? 0,
+                            before: session.travelledBefore,
                           ),
                         ),
                       ),
