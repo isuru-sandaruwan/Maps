@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -8,8 +9,8 @@ import 'package:maps/services/route_service.dart';
 
 /// Colombo Fort to Cinnamon Gardens, with two alternatives. The roads, times,
 /// lanes and speed limits are real. The traffic, toll gate and rest area
-/// are made up, and the text was
-/// rewritten into Mapbox's format, because no Mapbox key is used here.
+/// are made up, and the text was rewritten into Mapbox's format, because no
+/// Mapbox key is used here.
 List<String> get routeTexts => [
   for (final route in jsonDecode(
     File('test/data/colombo_routes.json').readAsStringSync(),
@@ -27,19 +28,37 @@ class FakeRoutes implements RouteService {
 
   /// What to answer instead of [colomboRoutes].
   List<TripRoute> Function()? answer;
-  final asked = <({TravelMode mode, bool alternatives, double? heading})>[];
+  final asked =
+      <
+        ({
+          List<GeoPoint> points,
+          TravelMode mode,
+          bool alternatives,
+          double? heading,
+          double? clearAhead,
+          Set<int> passing,
+        })
+      >[];
 
   @override
   Future<List<TripRoute>> routes(
-    GeoPoint from,
-    GeoPoint to, {
+    List<GeoPoint> points, {
     TravelMode mode = TravelMode.driving,
     bool avoidTolls = false,
     bool avoidHighways = false,
     bool alternatives = true,
     double? heading,
+    double? clearAhead,
+    Set<int> passing = const {},
   }) async {
-    asked.add((mode: mode, alternatives: alternatives, heading: heading));
+    asked.add((
+      points: points,
+      mode: mode,
+      alternatives: alternatives,
+      heading: heading,
+      clearAhead: clearAhead,
+      passing: passing,
+    ));
     return (answer ?? colomboRoutes)();
   }
 }
@@ -54,7 +73,12 @@ class FakeSpeaker implements Speaker {
   Future<void> stop() async {}
 }
 
+/// Like the real plugin, this has one stream for the whole app: whoever asks
+/// while it is in use gets the same one, whatever settings they want.
 class FakeLocation extends GeolocatorPlatform {
+  Stream<Position>? _shared;
+  LocationSettings? inUse;
+
   @override
   Future<LocationPermission> checkPermission() async =>
       LocationPermission.whileInUse;
@@ -63,8 +87,13 @@ class FakeLocation extends GeolocatorPlatform {
   Future<bool> isLocationServiceEnabled() async => true;
 
   @override
-  Stream<Position> getPositionStream({LocationSettings? locationSettings}) =>
-      const Stream.empty();
+  Stream<Position> getPositionStream({LocationSettings? locationSettings}) {
+    if (_shared case final shared?) return shared;
+    inUse = locationSettings;
+    return _shared = StreamController<Position>.broadcast(
+      onCancel: () => _shared = inUse = null,
+    ).stream;
+  }
 
   @override
   Future<Position> getCurrentPosition({

@@ -4,7 +4,13 @@ import '../models/trip_route.dart';
 
 /// One position from the phone.
 class Fix {
-  const Fix(this.point, {this.accuracy = 5, this.speed = 0, this.heading});
+  const Fix(
+    this.point, {
+    this.accuracy = 5,
+    this.speed = 0,
+    this.heading,
+    this.time,
+  });
 
   final GeoPoint point;
 
@@ -16,6 +22,9 @@ class Fix {
 
   /// Direction of travel in degrees, or null when standing still.
   final double? heading;
+
+  /// When the phone was there.
+  final DateTime? time;
 }
 
 /// Where a trip stands after a [Fix].
@@ -31,6 +40,8 @@ class Progress {
     required this.secondsLeft,
     required this.offRoute,
     required this.arrived,
+    this.away = false,
+    this.doubtful = false,
   });
 
   /// The position moved onto the route, or as measured when off the route.
@@ -50,6 +61,12 @@ class Progress {
   final double secondsLeft;
   final bool offRoute;
   final bool arrived;
+
+  /// Too far from the route to be drawn on it.
+  final bool away;
+
+  /// Looks like the start of a missed turn, but isn't certain yet.
+  final bool doubtful;
 }
 
 /// Follows positions along a route, and decides what to say and when.
@@ -61,9 +78,15 @@ class RouteTracker {
 
   double _travelled = 0;
   int _segment = 0;
+  DateTime? _last;
   int _strayed = 0;
+  double _strayedFor = 0;
   bool _arrived = false;
   final _said = <String>{};
+
+  /// How far along the route positions may be matched. A trip with stops must
+  /// not jump to the road after a stop that wasn't visited.
+  double limit = double.infinity;
 
   Progress update(Fix fix) {
     final tolerance = math.max(
@@ -72,9 +95,19 @@ class RouteTracker {
     );
     // Look near the last position first. Roads that cross or run beside
     // themselves would otherwise make the position jump along the route.
-    var match = _nearest(fix.point, _travelled - 60, _travelled + 600);
+    var match = _nearest(
+      fix.point,
+      _travelled - 60,
+      math.min(_travelled + 600, limit),
+      fix,
+    );
     if (match.distance > tolerance) {
-      final anywhere = _nearest(fix.point, 0, route.length);
+      final anywhere = _nearest(
+        fix.point,
+        0,
+        math.min(route.length, limit),
+        fix,
+      );
       if (anywhere.distance <= tolerance) match = anywhere;
     }
 
@@ -85,9 +118,36 @@ class RouteTracker {
         fix.speed > 3 &&
         angleBetween(heading, roadBearing) > 120;
     final away = match.distance > tolerance;
+    // Beside the road and heading somewhere else: a missed turn, long before
+    // the distance alone shows it.
+    final leaving =
+        !away &&
+        mode.isMotor &&
+        heading != null &&
+        fix.speed > 3 &&
+        fix.accuracy <= 20 &&
+        match.distance > math.max(12, fix.accuracy * 1.2) &&
+        route.length - match.along > 60 &&
+        _turnedFrom(heading, match.along) > 40;
+
     // One bad position is not a wrong turn, so wait for a few in a row.
-    _strayed = away || wrongWay ? _strayed + 1 : 0;
-    final offRoute = _strayed >= (away ? 3 : 5);
+    final time = fix.time, last = _last;
+    final passed = time == null || last == null
+        ? 1.0
+        : (time.difference(last).inMilliseconds / 1000).clamp(0.0, 3.0);
+    _last = time;
+    if (away || leaving || wrongWay) {
+      if (_strayed++ > 0) _strayedFor += passed;
+    } else {
+      _strayed = 0;
+      _strayedFor = 0;
+    }
+    final needed = wrongWay && !away
+        ? 3.0
+        : fix.accuracy > 30
+        ? 3.0
+        : 1.0;
+    final offRoute = _strayed > 1 && _strayedFor >= needed;
 
     if (!away) {
       _travelled = match.along;
@@ -117,7 +177,25 @@ class RouteTracker {
       secondsLeft: seconds,
       offRoute: offRoute,
       arrived: _arrived,
+      away: away,
+      doubtful: _strayed > 0,
     );
+  }
+
+  /// Seconds of travel from [metres] along the route to its end.
+  double secondsAfter(double metres) => route.steps
+      .where((s) => s.start >= metres - 1)
+      .fold(0, (sum, s) => sum + s.seconds);
+
+  /// The smallest angle between [heading] and the road just ahead of [along].
+  double _turnedFrom(double heading, double along) {
+    var least = 180.0;
+    for (var i = 0; i < route.points.length - 1; i++) {
+      if (route.along[i + 1] <= along + 1) continue;
+      if (route.along[i] > along + 40) break;
+      least = math.min(least, angleBetween(heading, _bearingAt(i)));
+    }
+    return least;
   }
 
   /// What to say at the start of the route.
@@ -196,8 +274,9 @@ class RouteTracker {
   ({double distance, double along, int segment, GeoPoint point}) _nearest(
     GeoPoint at,
     double from,
-    double to,
-  ) {
+    double to, [
+    Fix? fix,
+  ]) {
     final points = route.points, along = route.along;
     var best = (
       distance: double.infinity,
@@ -205,6 +284,8 @@ class RouteTracker {
       segment: _segment,
       point: at,
     );
+    var least = double.infinity;
+    final heading = (fix?.speed ?? 0) > 3 ? fix?.heading : null;
     for (var i = 0; i < points.length - 1; i++) {
       if (along[i + 1] < from) continue;
       if (along[i] > to) break;
@@ -215,7 +296,14 @@ class RouteTracker {
       final t = ((px * bx + py * by) / (bx * bx + by * by)).clamp(0.0, 1.0);
       final dx = px - t * bx, dy = py - t * by;
       final distance = math.sqrt(dx * dx + dy * dy);
-      if (distance < best.distance) {
+      // Where the route comes back along the same road, the direction tells
+      // which way the vehicle is going.
+      final score =
+          heading != null && angleBetween(heading, _bearingAt(i)) > 100
+          ? distance + 25
+          : distance;
+      if (score < least) {
+        least = score;
         final a = points[i], b = points[i + 1];
         best = (
           distance: distance,

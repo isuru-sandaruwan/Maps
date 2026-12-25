@@ -8,6 +8,7 @@ import 'package:http/testing.dart';
 import 'package:maps/main.dart';
 import 'package:maps/services/library.dart';
 import 'package:maps/services/place_service.dart';
+import 'package:maps/services/navigation_session.dart';
 import 'package:maps/services/route_tracker.dart';
 import 'package:maps/ui/trip_progress_bar.dart';
 import 'package:material_ui/material_ui.dart';
@@ -19,11 +20,13 @@ void main() {
   late Library library;
   late FakeSpeaker speaker;
   late StreamController<Fix> fixes;
+  late FakeLocation location;
 
   Future<void> open(
     WidgetTester tester, {
     int status = 200,
     String key = 'pk.test.key',
+    Stream<Fix> Function()? positions,
   }) async {
     tester.view.physicalSize = const Size(1080, 2340);
     tester.view.devicePixelRatio = 3;
@@ -68,11 +71,11 @@ void main() {
     });
     speaker = FakeSpeaker();
     fixes = StreamController();
-    GeolocatorPlatform.instance = FakeLocation();
+    GeolocatorPlatform.instance = location = FakeLocation();
     await tester.pumpWidget(
       MapsApp(
         routes: FakeRoutes(),
-        fixes: () => fixes.stream,
+        fixes: positions ?? () => fixes.stream,
         speaker: speaker,
         library: library,
         places: PlaceService(client: client),
@@ -123,17 +126,72 @@ void main() {
     expect(find.text('Try again'), findsOneWidget);
   });
 
-  testWidgets('navigates to a chosen place inside the app', (tester) async {
-    await open(tester);
-    await tester.tap(find.text('Routes'));
+  Future<void> choose(WidgetTester tester, String from) async {
+    await tester.ensureVisible(find.text(from));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Choose where to go'));
+    await tester.tap(find.text(from));
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField), 'fort');
     await tester.pump(const Duration(milliseconds: 400));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Fort Cafe'));
+    await tester.tap(find.text('Fort Cafe').last);
     await tester.pumpAndSettle();
+  }
+
+  testWidgets('a trip gets the fast positions, and the map the slow ones', (
+    tester,
+  ) async {
+    await open(tester, positions: phoneFixes);
+    await tester.tap(find.text('Routes'));
+    await tester.pumpAndSettle();
+    await choose(tester, 'Choose where to go');
+    expect(location.inUse!.distanceFilter, 25);
+
+    await tester.ensureVisible(find.text('Start'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Start'));
+    await tester.pumpAndSettle();
+    expect(location.inUse, isA<AndroidSettings>());
+    expect(location.inUse!.distanceFilter, 0);
+
+    await tester.tap(find.byTooltip('End navigation'));
+    await tester.pumpAndSettle();
+    expect(location.inUse!.distanceFilter, 25);
+  });
+
+  testWidgets('plans a trip with stops, and changes them on the way', (
+    tester,
+  ) async {
+    await open(tester);
+    await tester.tap(find.text('Routes'));
+    await tester.pumpAndSettle();
+    await choose(tester, 'Choose where to go');
+    await choose(tester, 'Add stop');
+    await choose(tester, 'Add stop');
+    expect(find.text('Fort Cafe'), findsNWidgets(3));
+    await tester.ensureVisible(find.byTooltip('Remove Fort Cafe').first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Remove Fort Cafe').first);
+    await tester.pumpAndSettle();
+    expect(find.text('Fort Cafe'), findsNWidgets(2));
+
+    await tester.ensureVisible(find.text('Start'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Start'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Next stop: Fort Cafe'), findsOneWidget);
+    await tester.tap(find.byTooltip('Stops'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Leave out this stop'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Next stop'), findsNothing);
+  });
+
+  testWidgets('navigates to a chosen place inside the app', (tester) async {
+    await open(tester);
+    await tester.tap(find.text('Routes'));
+    await tester.pumpAndSettle();
+    await choose(tester, 'Choose where to go');
     expect(find.text('14 min'), findsOneWidget); // The best route's time.
     expect(find.textContaining('usually 10 min'), findsOneWidget);
     expect(find.text('Times include the traffic now.'), findsOneWidget);

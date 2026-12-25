@@ -281,3 +281,24 @@ class MessageView extends StatelessWidget {
     );
   }
 }
+
+/// The number of a stop, as it stands on the map.
+class StopNumber extends StatelessWidget {
+  const StopNumber(this.number, {super.key});
+
+  final int number;
+
+  @override
+  Widget build(BuildContext context) => CircleAvatar(
+    radius: 12,
+    backgroundColor: const Color(0xFFE8590C),
+    child: Text(
+      '$number',
+      style: const TextStyle(
+        color: Colors.white,
+        fontSize: 13,
+        fontWeight: FontWeight.w700,
+      ),
+    ),
+  );
+}

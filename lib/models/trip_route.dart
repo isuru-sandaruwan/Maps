@@ -14,6 +14,13 @@ const _radius = 6371000.0, _rad = math.pi / 180;
   (to.latitude - from.latitude) * _rad * _radius,
 );
 
+/// [from] moved by metres east and north.
+GeoPoint movedBy(GeoPoint from, double east, double north) => (
+  latitude: from.latitude + north / _radius / _rad,
+  longitude:
+      from.longitude + east / _radius / _rad / math.cos(from.latitude * _rad),
+);
+
 double metresBetween(GeoPoint a, GeoPoint b) {
   final (x, y) = offsetMetres(a, b);
   return math.sqrt(x * x + y * y);
@@ -127,7 +134,10 @@ class TripRoute {
     this.stops = const [],
     this.hasToll = false,
     this.hasFerry = false,
-  }) : along = _measure(points);
+    List<double>? legEnds,
+  }) : along = _measure(points) {
+    this.legEnds = legEnds ?? [along.last];
+  }
 
   final List<GeoPoint> points;
   final List<RouteStep> steps;
@@ -150,6 +160,27 @@ class TripRoute {
   final List<double> along;
 
   double get length => along.last;
+
+  /// Metres from the start to each stop of the person, and to the end.
+  late final List<double> legEnds;
+
+  /// The place [metres] from the start.
+  GeoPoint pointAt(double metres) {
+    if (metres <= 0) return points.first;
+    if (metres >= length) return points.last;
+    var low = 0, high = points.length - 1;
+    while (high - low > 1) {
+      final middle = (low + high) ~/ 2;
+      along[middle] <= metres ? low = middle : high = middle;
+    }
+    final span = along[high] - along[low];
+    final t = span <= 0 ? 0.0 : (metres - along[low]) / span;
+    final a = points[low], b = points[high];
+    return (
+      latitude: a.latitude + (b.latitude - a.latitude) * t,
+      longitude: a.longitude + (b.longitude - a.longitude) * t,
+    );
+  }
 
   bool get hasTraffic => traffic.any((t) => t != Traffic.unknown);
 
@@ -181,80 +212,104 @@ class TripRoute {
   factory TripRoute.fromMapbox(Map<String, dynamic> json) {
     final points = decodePolyline(json['geometry'] as String);
     if (points.length < 2) throw const FormatException('Route has no shape');
-    final along = _measure(points);
-    final leg = (json['legs'] as List).first as Map<String, dynamic>;
-    final raw = (leg['steps'] as List).cast<Map<String, dynamic>>();
-
-    // The line of the route is the lines of its steps joined together.
-    final starts = <int>[];
-    var index = 0;
-    for (final step in raw) {
-      starts.add(math.min(index, points.length - 1));
-      // The last step is the destination, whose line is one point twice.
-      if (starts.length == raw.length) break;
-      index += math.max(
-        0,
-        decodePolyline(step['geometry'] as String).length - 1,
-      );
-    }
-    if (index != points.length - 1) {
-      throw const FormatException('Steps do not match the route');
-    }
-
+    final along = _measure(points), last = points.length - 1;
     final steps = <RouteStep>[];
     final stops = <RouteStop>[];
+    final legEnds = <double>[];
+    final traffic = List.filled(last, Traffic.unknown);
+    final limits = List<int?>.filled(last, null);
     var hasToll = false, hasFerry = false;
-    for (final (i, step) in raw.indexed) {
-      final maneuver = step['maneuver'] as Map<String, dynamic>;
-      final crossings = (step['intersections'] as List? ?? const [])
-          .cast<Map<String, dynamic>>();
-      for (final crossing in crossings) {
-        final classes = crossing['classes'] as List? ?? const [];
-        hasToll |= classes.contains('toll');
-        final kind = crossing['toll_collection'] != null
-            ? StopKind.toll
-            : crossing['rest_stop'] != null
-            ? StopKind.restArea
-            : null;
-        final point = (crossing['geometry_index'] as num?)?.toInt();
-        if (kind != null && point != null && point < points.length) {
-          stops.add((kind: kind, at: along[point]));
-          hasToll |= kind == StopKind.toll;
+
+    // The line of the route is the lines of all steps joined together.
+    var index = 0;
+    for (final leg in (json['legs'] as List).cast<Map<String, dynamic>>()) {
+      final raw = (leg['steps'] as List).cast<Map<String, dynamic>>();
+      final lines = [
+        for (final step in raw) decodePolyline(step['geometry'] as String),
+      ];
+      // The line may hold the place of a stop twice.
+      if (legEnds.isNotEmpty &&
+          index < last &&
+          points[index + 1] == points[index] &&
+          lines.first.length > 1 &&
+          lines.first[1] != points[index + 1]) {
+        index++;
+      }
+      final legStart = index;
+      final starts = <int>[];
+      for (final line in lines) {
+        starts.add(math.min(index, last));
+        // The last step is the arrival, whose line is one point twice.
+        if (starts.length < raw.length) index += math.max(0, line.length - 1);
+      }
+      if (index > last) {
+        throw const FormatException('Steps do not match the route');
+      }
+
+      for (final (i, step) in raw.indexed) {
+        final maneuver = step['maneuver'] as Map<String, dynamic>;
+        final crossings = (step['intersections'] as List? ?? const [])
+            .cast<Map<String, dynamic>>();
+        for (final crossing in crossings) {
+          final classes = crossing['classes'] as List? ?? const [];
+          hasToll |= classes.contains('toll');
+          final kind = crossing['toll_collection'] != null
+              ? StopKind.toll
+              : crossing['rest_stop'] != null
+              ? StopKind.restArea
+              : null;
+          final inLeg = (crossing['geometry_index'] as num?)?.toInt();
+          if (kind != null && inLeg != null && legStart + inLeg <= last) {
+            stops.add((kind: kind, at: along[legStart + inLeg]));
+            hasToll |= kind == StopKind.toll;
+          }
+        }
+        hasFerry |= step['mode'] == 'ferry';
+        final start = along[starts[i]];
+        final end = i + 1 < raw.length ? along[starts[i + 1]] : start;
+        final modifier = maneuver['modifier'] as String?;
+        steps.add(
+          RouteStep(
+            turn: _turn(maneuver['type'] as String? ?? '', modifier),
+            instruction: maneuver['instruction'] as String? ?? '',
+            streets: {
+              for (final key in ['ref', 'name'])
+                if (step[key] case final String text when text.isNotEmpty)
+                  ...text.split(';').map((s) => s.trim()),
+            }.toList(),
+            start: start,
+            length: end - start,
+            seconds: (step['duration'] as num).toDouble(),
+            roundaboutExit: (maneuver['exit'] as num?)?.toInt(),
+            lanes: [
+              for (final lane
+                  in (crossings.firstOrNull?['lanes'] as List? ?? const [])
+                      .cast<Map<String, dynamic>>())
+                _lane(lane, modifier),
+            ],
+          ),
+        );
+      }
+      legEnds.add(along[index]);
+
+      final notes = leg['annotation'] as Map<String, dynamic>? ?? const {};
+      void perSegment<T>(String key, List<T> to, T Function(Object?) read) {
+        final list = notes[key] as List? ?? const [];
+        if (list.length != index - legStart) return;
+        for (final (i, item) in list.indexed) {
+          to[legStart + i] = read(item);
         }
       }
-      hasFerry |= step['mode'] == 'ferry';
-      final start = along[starts[i]];
-      final end = i + 1 < raw.length ? along[starts[i + 1]] : along.last;
-      final modifier = maneuver['modifier'] as String?;
-      steps.add(
-        RouteStep(
-          turn: _turn(maneuver['type'] as String? ?? '', modifier),
-          instruction: maneuver['instruction'] as String? ?? '',
-          streets: {
-            for (final key in ['ref', 'name'])
-              if (step[key] case final String text when text.isNotEmpty)
-                ...text.split(';').map((s) => s.trim()),
-          }.toList(),
-          start: start,
-          length: end - start,
-          seconds: (step['duration'] as num).toDouble(),
-          roundaboutExit: (maneuver['exit'] as num?)?.toInt(),
-          lanes: [
-            for (final lane
-                in (crossings.firstOrNull?['lanes'] as List? ?? const [])
-                    .cast<Map<String, dynamic>>())
-              _lane(lane, modifier),
-          ],
-        ),
-      );
-    }
 
-    final notes = leg['annotation'] as Map<String, dynamic>? ?? const {};
-    List<T> perSegment<T>(String key, T Function(Object?) read) {
-      final list = notes[key] as List? ?? const [];
-      return list.length == points.length - 1
-          ? [for (final item in list) read(item)]
-          : const [];
+      perSegment(
+        'congestion',
+        traffic,
+        (c) => Traffic.values.asNameMap()[c] ?? Traffic.unknown,
+      );
+      perSegment('maxspeed', limits, _kmh);
+    }
+    if (index != last) {
+      throw const FormatException('Steps do not match the route');
     }
 
     return TripRoute(
@@ -262,14 +317,12 @@ class TripRoute {
       steps: steps,
       seconds: (json['duration'] as num).toDouble(),
       usualSeconds: (json['duration_typical'] as num?)?.toDouble(),
-      traffic: perSegment(
-        'congestion',
-        (c) => Traffic.values.asNameMap()[c] ?? Traffic.unknown,
-      ),
-      limits: perSegment('maxspeed', _kmh),
+      traffic: traffic,
+      limits: limits,
       stops: stops..sort((a, b) => a.at.compareTo(b.at)),
       hasToll: hasToll,
       hasFerry: hasFerry,
+      legEnds: legEnds,
     );
   }
 

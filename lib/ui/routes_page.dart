@@ -59,27 +59,46 @@ class RoutesPage extends StatelessWidget {
                     title: Text('My location', style: TextStyle(fontSize: 16)),
                   ),
                   const Divider(height: 1, indent: 56),
-                  ListTile(
-                    dense: true,
-                    leading: const Icon(Icons.place, color: pinRed),
-                    title: Text(
-                      to?.name ?? 'Choose where to go',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 16,
-                        color: to == null ? colors.onSurfaceVariant : null,
+                  if (planner.stops.isNotEmpty)
+                    _placeList()
+                  else
+                    ListTile(
+                      dense: true,
+                      leading: const Icon(Icons.place, color: pinRed),
+                      title: Text(
+                        to?.name ?? 'Choose where to go',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 16,
+                          color: to == null ? colors.onSurfaceVariant : null,
+                        ),
                       ),
+                      trailing: to == null
+                          ? const Icon(Icons.search)
+                          : IconButton(
+                              tooltip: 'Clear destination',
+                              icon: const Icon(Icons.close, size: 20),
+                              onPressed: planner.clear,
+                            ),
+                      onTap: () => onChoose(_goTo),
                     ),
-                    trailing: to == null
-                        ? const Icon(Icons.search)
-                        : IconButton(
-                            tooltip: 'Clear destination',
-                            icon: const Icon(Icons.close, size: 20),
-                            onPressed: planner.clear,
-                          ),
-                    onTap: () => onChoose(_goTo),
-                  ),
+                  if (to != null &&
+                      planner.stops.length < TripPlanner.mostStops) ...[
+                    const Divider(height: 1, indent: 56),
+                    ListTile(
+                      dense: true,
+                      leading: const Icon(Icons.add_circle_outline),
+                      title: const Text(
+                        'Add stop',
+                        style: TextStyle(fontSize: 16),
+                      ),
+                      onTap: () => onChoose((place) {
+                        library.addRecent(place);
+                        planner.addStop(place);
+                      }),
+                    ),
+                  ],
                 ],
               ),
             ),
@@ -98,6 +117,47 @@ class RoutesPage extends StatelessWidget {
         ],
       );
     },
+  );
+
+  /// The stops and the destination, which can be dragged into another order.
+  Widget _placeList() => ReorderableListView(
+    shrinkWrap: true,
+    physics: const NeverScrollableScrollPhysics(),
+    buildDefaultDragHandles: false,
+    onReorderItem: planner.movePlace,
+    children: [
+      for (final (i, place) in planner.places.indexed)
+        ListTile(
+          key: ValueKey('$i ${place.id}'),
+          dense: true,
+          leading: i == planner.places.length - 1
+              ? const Icon(Icons.place, color: pinRed)
+              : StopNumber(i + 1),
+          title: Text(
+            place.name,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(fontSize: 16),
+          ),
+          trailing: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              IconButton(
+                tooltip: 'Remove ${place.name}',
+                icon: const Icon(Icons.close, size: 20),
+                onPressed: () => planner.removePlace(i),
+              ),
+              ReorderableDragStartListener(
+                index: i,
+                child: const Padding(
+                  padding: EdgeInsets.all(8),
+                  child: Icon(Icons.drag_handle, semanticLabel: 'Move'),
+                ),
+              ),
+            ],
+          ),
+        ),
+    ],
   );
 
   List<Widget> _shortcuts() {

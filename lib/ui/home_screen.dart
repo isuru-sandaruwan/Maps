@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math';
 
+import 'package:flutter/scheduler.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
@@ -50,7 +51,8 @@ class HomeScreen extends StatefulWidget {
   State<HomeScreen> createState() => _HomeScreenState();
 }
 
-class _HomeScreenState extends State<HomeScreen> {
+class _HomeScreenState extends State<HomeScreen>
+    with SingleTickerProviderStateMixin {
   static const _low = 0.2, _middle = 0.4, _routes = 0.5, _high = 0.88;
 
   final _map = GlobalKey<MapViewState>();
@@ -83,6 +85,13 @@ class _HomeScreenState extends State<HomeScreen> {
   /// The whole route is on the screen, flat, until the map moves on.
   bool _overview = false;
 
+  /// Moves the map and the vehicle for every picture of the screen.
+  late final Ticker _ticker = createTicker((_) => _onFrame());
+  VehicleView? _view;
+  DateTime? _viewAt;
+  DateTime _flyingUntil = DateTime(0);
+  DateTime _greyAt = DateTime(0);
+
   GeoPoint get _centre =>
       _map.currentState?.centre ??
       (latitude: Config.startLatitude, longitude: Config.startLongitude);
@@ -95,6 +104,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
   @override
   void dispose() {
+    _ticker.dispose();
     unawaited(_positions?.cancel());
     _trip?.dispose();
     _planner.dispose();
@@ -169,19 +179,25 @@ class _HomeScreenState extends State<HomeScreen> {
           );
       final me = (latitude: position.latitude, longitude: position.longitude);
       if (mounted) setState(() => _me = me);
-      // Keeps the distances to places right on the move.
-      _positions ??=
-          Geolocator.getPositionStream(
-            locationSettings: const LocationSettings(distanceFilter: 25),
-          ).listen(
-            (p) => _me = (latitude: p.latitude, longitude: p.longitude),
-            onError: (_) {},
-          );
+      if (mounted) _watchMe();
       return me;
     } on Object {
       _say('Your location could not be found. Try again outdoors.');
       return null;
     }
+  }
+
+  /// Keeps the distances to places right on the move. A trip has its own,
+  /// faster positions, and the phone gives only one of the two at a time.
+  void _watchMe() {
+    if (_trip != null) return;
+    _positions ??=
+        Geolocator.getPositionStream(
+          locationSettings: const LocationSettings(distanceFilter: 25),
+        ).listen(
+          (p) => _me = (latitude: p.latitude, longitude: p.longitude),
+          onError: (_) {},
+        );
   }
 
   void _say(String text, {SnackBarAction? action}) {
@@ -346,6 +362,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
   void _navigateTo(Place place) {
     _setTab(_Tab.routes);
+    _planner.clear();
     unawaited(_planner.plan(to: place));
   }
 
@@ -370,10 +387,14 @@ class _HomeScreenState extends State<HomeScreen> {
 
   void _startTrip() {
     final route = _planner.route, to = _planner.destination;
-    if (route == null || to == null) return;
+    if (route == null || to == null || _trip != null) return;
+    // First, or the trip would get the slow positions meant for the map.
+    unawaited(_positions?.cancel());
+    _positions = null;
     final trip = NavigationSession(
       route: route,
       destination: to,
+      stops: _planner.stops,
       mode: _planner.mode,
       avoidTolls: _planner.avoidTolls,
       avoidHighways: _planner.avoidHighways,
@@ -386,8 +407,12 @@ class _HomeScreenState extends State<HomeScreen> {
       _following = true;
       _overview = false;
     });
-    if (widget.showMap) unawaited(_keepScreenOn(true));
-    _follow();
+    if (widget.showMap) {
+      unawaited(_keepScreenOn(true));
+      _view = null;
+      _flyBehind();
+      unawaited(_ticker.start());
+    }
   }
 
   Future<void> _keepScreenOn(bool on) async {
@@ -401,31 +426,73 @@ class _HomeScreenState extends State<HomeScreen> {
   void _onTrip() {
     if (!mounted || _trip == null) return;
     setState(() {});
-    if (_following) _follow();
   }
 
-  void _follow() {
-    final trip = _trip, map = _map.currentState;
-    if (trip == null || map == null) return;
-    final points = trip.route.points;
-    final progress = trip.progress;
+  /// How the map should look now, seen from behind the vehicle.
+  VehicleView? _viewAim(DateTime now) {
+    final trip = _trip;
+    if (trip == null) return null;
+    final points = trip.route.points, progress = trip.progress;
+    final vehicle =
+        trip.motion.at(now) ??
+        (point: points[0], bearing: bearingBetween(points[0], points[1]));
     final toStep = progress?.toStep ?? double.infinity;
+    // Further away when driving fast, and close to a turn.
     final zoom = !trip.mode.isMotor || toStep < 150
         ? 17.5
-        : trip.speed > 20
-        ? 15.5
-        : 16.7;
-    // The arrow stands low on the screen, to show more of the road ahead.
-    final height = MediaQuery.sizeOf(context).height;
-    unawaited(
-      map.follow(
-        progress?.point ?? points.first,
-        bearing: progress?.bearing ?? bearingBetween(points[0], points[1]),
-        zoom: zoom,
-        tilted: _tripTilted,
-        top: height * (2 * _arrowAt - 1),
-      ),
+        : 17 - 1.5 * ((trip.speed - 8) / 17).clamp(0.0, 1.0);
+    return (
+      point: vehicle.point,
+      bearing: vehicle.bearing,
+      zoom: zoom,
+      pitch: _tripTilted ? 55 : 0,
+      // The arrow stands low on the screen, to show more of the road ahead.
+      top: MediaQuery.sizeOf(context).height * (2 * _arrowAt - 1),
     );
+  }
+
+  void _flyBehind() {
+    const milliseconds = 500;
+    final now = DateTime.now();
+    final aim = _viewAim(now), map = _map.currentState;
+    if (aim == null || map == null) return;
+    _view = aim;
+    _viewAt = now;
+    _flyingUntil = now.add(const Duration(milliseconds: milliseconds));
+    unawaited(map.flyBehind(aim, milliseconds));
+  }
+
+  void _onFrame() {
+    final trip = _trip, map = _map.currentState;
+    if (trip == null || map == null) return;
+    final now = DateTime.now();
+    if (_following) {
+      final aim = _viewAim(now)!;
+      final before = _view ?? aim;
+      final passed =
+          now.difference(_viewAt ?? now).inMicroseconds /
+          Duration.microsecondsPerSecond;
+      double ease(double from, double to, double seconds) =>
+          from + (to - from) * (1 - exp(-passed / seconds));
+      _view = (
+        point: aim.point,
+        bearing: aim.bearing,
+        zoom: ease(before.zoom, aim.zoom, 0.8),
+        pitch: ease(before.pitch, aim.pitch, 0.25),
+        top: aim.top,
+      );
+      _viewAt = now;
+      if (now.isAfter(_flyingUntil)) unawaited(map.follow(_view!));
+      unawaited(map.showVehicle(null));
+    } else {
+      unawaited(map.showVehicle(trip.motion.at(now)));
+    }
+    if (now.difference(_greyAt).inMilliseconds > 200) {
+      _greyAt = now;
+      if (trip.motion.along case final along?) {
+        unawaited(map.showTravelled(along));
+      }
+    }
   }
 
   void _setFollowing(bool following) {
@@ -434,7 +501,33 @@ class _HomeScreenState extends State<HomeScreen> {
       _following = following;
       if (following) _overview = false;
     });
-    if (following) _follow();
+    if (following) _flyBehind();
+  }
+
+  /// The stops of the trip, to add or leave out one on the way.
+  void _showStops(NavigationSession trip) => showModalBottomSheet<void>(
+    context: context,
+    showDragHandle: true,
+    isScrollControlled: true,
+    builder: (context) => TripStops(
+      session: trip,
+      onAdd: () async {
+        Navigator.pop(context);
+        await _choosePlace('Add a stop', (place) async {
+          widget.library.addRecent(place);
+          _tellChange(trip, await trip.addStop(place));
+        });
+      },
+      onRemove: (place) async {
+        Navigator.pop(context);
+        _tellChange(trip, await trip.removeStop(place));
+      },
+    ),
+  );
+
+  void _tellChange(NavigationSession trip, bool done) {
+    if (_trip != trip || done) return;
+    _say(trip.rerouteError ?? 'The stops could not be changed. Try again.');
   }
 
   Future<void> _showWholeRoute() async {
@@ -463,7 +556,10 @@ class _HomeScreenState extends State<HomeScreen> {
       if (at != null) _me = at;
     });
     trip.dispose();
+    _ticker.stop();
+    unawaited(_map.currentState?.showVehicle(null));
     if (widget.showMap) unawaited(_keepScreenOn(false));
+    if (_showLocation) _watchMe();
     if (arrived) {
       _planner.clear();
       _setTab(_Tab.explore);
@@ -521,7 +617,7 @@ class _HomeScreenState extends State<HomeScreen> {
   Widget build(BuildContext context) {
     final night = Theme.of(context).brightness == Brightness.dark;
     final library = widget.library;
-    final trip = _trip, progress = trip?.progress;
+    final trip = _trip;
     final planning = _tab == _Tab.routes && _selected == null;
     return PopScope(
       canPop:
@@ -542,12 +638,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 child: widget.showMap
                     ? MapView(
                         key: _map,
-                        style: buildMapStyle(
-                          night: night,
-                          buildings3d: library.buildings3d,
-                          showPlaces: library.showPlaces,
-                          showTraffic: library.showTraffic,
-                        ),
+                        style: _style(night),
                         showPlaces: library.showPlaces,
                         showLocation: _showLocation && trip == null,
                         results: trip == null && !planning
@@ -563,18 +654,14 @@ class _HomeScreenState extends State<HomeScreen> {
                             ? _planner.routes
                             : const [],
                         selectedRoute: trip == null ? _planner.selected : 0,
-                        travelled: progress == null || progress.offRoute
-                            ? null
-                            : (
-                                segment: progress.segment,
-                                point: progress.point,
-                              ),
-                        vehicle: trip == null || _following || progress == null
-                            ? null
-                            : (
-                                point: progress.point,
-                                bearing: progress.bearing,
-                              ),
+                        stops:
+                            trip?.stops ??
+                            (planning ? _planner.stops : const []),
+                        onRouteTap: trip != null
+                            ? (_) => trip.takeOffer()
+                            : planning
+                            ? _planner.select
+                            : null,
                         showCompass: trip == null,
                         creditBottom: trip == null
                             ? _middle * box.maxHeight + 36
@@ -613,13 +700,13 @@ class _HomeScreenState extends State<HomeScreen> {
                         _tripTilted = _overview || !_tripTilted;
                         _overview = false;
                       });
-                      if (_following) {
-                        _follow();
-                      } else {
+                      // While following, the next pictures tilt the map.
+                      if (!_following) {
                         _map.currentState?.setTilted(_tripTilted);
                       }
                     },
                     onExit: _endTrip,
+                    onStops: () => _showStops(trip),
                   ),
                 )
               else ...[
@@ -670,12 +757,31 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
+  // Making the style takes a moment, and it hardly ever changes.
+  final _styles = <(bool, bool, bool, bool), String>{};
+  String _style(bool night) {
+    final library = widget.library;
+    final look = (
+      night,
+      library.buildings3d,
+      library.showPlaces,
+      library.showTraffic,
+    );
+    return _styles[look] ??= buildMapStyle(
+      night: night,
+      buildings3d: look.$2,
+      showPlaces: look.$3,
+      showTraffic: look.$4,
+    );
+  }
+
   // The map redraws its routes only when it gets another list.
   List<TripRoute> _drawn = const [];
   List<TripRoute> _tripRoutes(NavigationSession trip) =>
-      identical(_drawn.firstOrNull, trip.route)
+      identical(_drawn.firstOrNull, trip.route) &&
+          identical(_drawn.elementAtOrNull(1), trip.offer?.route)
       ? _drawn
-      : _drawn = [trip.route];
+      : _drawn = [trip.route, ?trip.offer?.route];
 
   /// The location and 3D buttons and the data credit, which ride on top of
   /// the panel until it covers most of the map.

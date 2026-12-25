@@ -1,6 +1,8 @@
 package io.github.isuru_sandaruwan.maps
 
 import android.content.Context
+import android.os.Handler
+import android.os.Looper
 import com.mapbox.api.directions.v5.models.Bearing
 import com.mapbox.api.directions.v5.models.RouteOptions
 import com.mapbox.geojson.Point
@@ -14,6 +16,7 @@ import com.mapbox.navigation.core.MapboxNavigationProvider
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
+import java.util.concurrent.Executors
 
 /**
  * Lets the Dart side ask Mapbox's Navigation SDK for routes. Each route goes
@@ -21,6 +24,8 @@ import io.flutter.plugin.common.MethodChannel
  */
 class RoutesChannel(private val context: Context, messenger: BinaryMessenger) {
     private val channel = MethodChannel(messenger, "maps/routes")
+    private val worker = Executors.newSingleThreadExecutor()
+    private val main = Handler(Looper.getMainLooper())
 
     init {
         channel.setMethodCallHandler { call, result ->
@@ -45,30 +50,42 @@ class RoutesChannel(private val context: Context, messenger: BinaryMessenger) {
         }
 
     private fun request(call: MethodCall, result: MethodChannel.Result) {
-        val from = call.argument<List<Double>>("from")!!
-        val to = call.argument<List<Double>>("to")!!
+        val points = call.argument<List<List<Double>>>("points")!!
+        val stops = call.argument<List<Int>>("stops")
+        val clearAhead = call.argument<Double>("clearAhead")
         val heading = call.argument<Double>("heading")
         val exclude = call.argument<List<String>>("exclude")!!
         val options = RouteOptions.builder()
             .applyDefaultNavigationOptions(call.argument<String>("profile")!!)
-            .coordinatesList(
-                listOf(Point.fromLngLat(from[0], from[1]), Point.fromLngLat(to[0], to[1])),
-            )
+            .coordinatesList(points.map { Point.fromLngLat(it[0], it[1]) })
             .alternatives(call.argument<Boolean>("alternatives")!!)
             .language("en")
         // Keeps a new route from starting with a U-turn while moving.
         if (heading != null) {
             options.bearingsList(
-                listOf(Bearing.builder().angle(heading).degrees(60.0).build(), null),
+                listOf(Bearing.builder().angle(heading).degrees(60.0).build()) +
+                    List(points.size - 1) { null },
             )
         }
+        if (stops != null) options.waypointIndicesList(stops)
+        if (clearAhead != null) options.avoidManeuverRadius(clearAhead)
         if (exclude.isNotEmpty()) options.excludeList(exclude)
 
         navigation().requestRoutes(
             options.build(),
             object : NavigationRouterCallback {
-                override fun onRoutesReady(routes: List<NavigationRoute>, routerOrigin: String) =
-                    result.success(routes.map { it.directionsRoute.toJson() })
+                // Writing long routes as text would hold up the map's movement.
+                override fun onRoutesReady(routes: List<NavigationRoute>, routerOrigin: String) {
+                    worker.execute {
+                        val texts = runCatching { routes.map { it.directionsRoute.toJson() } }
+                        main.post {
+                            texts.fold(
+                                { result.success(it) },
+                                { result.error("UNKNOWN_ERROR", it.message, null) },
+                            )
+                        }
+                    }
+                }
 
                 override fun onFailure(reasons: List<RouterFailure>, routeOptions: RouteOptions) {
                     val reason = reasons.firstOrNull()
@@ -83,6 +100,7 @@ class RoutesChannel(private val context: Context, messenger: BinaryMessenger) {
 
     fun close() {
         channel.setMethodCallHandler(null)
+        worker.shutdown()
         MapboxNavigationProvider.destroy()
     }
 }

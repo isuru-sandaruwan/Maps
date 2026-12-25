@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../models/place.dart';
 import '../models/trip_route.dart';
 import '../services/navigation_session.dart';
+import '../services/trip_planner.dart';
 import 'theme.dart';
 import 'trip_progress_bar.dart';
 import 'widgets.dart';
@@ -18,6 +19,7 @@ class NavigationView extends StatelessWidget {
     required this.onOverview,
     required this.onTilt,
     required this.onExit,
+    required this.onStops,
   });
 
   /// Room the panel at the bottom takes, without the system's own inset.
@@ -32,6 +34,7 @@ class NavigationView extends StatelessWidget {
   final VoidCallback onOverview;
   final VoidCallback onTilt;
   final VoidCallback onExit;
+  final VoidCallback onStops;
 
   RouteStop? get _nextStop {
     final travelled = session.progress?.travelled ?? 0;
@@ -134,11 +137,25 @@ class NavigationView extends StatelessWidget {
           if (!following && !session.arrived)
             Positioned(
               left: 14,
-              bottom: inset.bottom + panelHeight + 34,
+              bottom:
+                  inset.bottom +
+                  panelHeight +
+                  (session.offer == null ? 62 : 200),
               child: FilledButton.icon(
                 onPressed: onFollow,
                 icon: const Icon(Icons.navigation, size: 20),
                 label: const Text('Continue'),
+              ),
+            ),
+          if (session.offer case final offer?)
+            Positioned(
+              left: 12,
+              right: 76,
+              bottom: inset.bottom + panelHeight + 62,
+              child: _OfferCard(
+                offer: offer,
+                onTake: session.takeOffer,
+                onRefuse: session.refuseOffer,
               ),
             ),
           Positioned(
@@ -149,6 +166,7 @@ class NavigationView extends StatelessWidget {
               session: session,
               bottomInset: inset.bottom,
               onExit: onExit,
+              onStops: onStops,
             ),
           ),
         ],
@@ -262,7 +280,8 @@ class _TurnCard extends StatelessWidget {
   /// The road to turn into, or the instruction where that has no name.
   String _towards() {
     final step = session.nextStep;
-    if (step.isDestination || step.streets.isEmpty) return step.instruction;
+    if (step.isDestination) return session.nextPlace.name;
+    if (step.streets.isEmpty) return step.instruction;
     final exit = step.roundaboutExit;
     final streets = step.streets.take(2).join(' · ');
     return exit == null ? streets : 'Exit $exit · $streets';
@@ -294,8 +313,7 @@ class _SpeedBadge extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
-    final kmh = (speed * 3.6).round();
-    final fast = limit != null && kmh > limit! + 5;
+    final fast = limit != null && (speed * 3.6).round() > limit! + 5;
     return Material(
       color: colors.surfaceContainer,
       borderRadius: BorderRadius.circular(34),
@@ -310,13 +328,18 @@ class _SpeedBadge extends StatelessWidget {
               child: Column(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  Text(
-                    '$kmh',
-                    style: TextStyle(
-                      fontSize: 25,
-                      height: 1.1,
-                      fontWeight: FontWeight.w800,
-                      color: fast ? pinRed : colors.onSurface,
+                  // Counts to the new speed instead of jumping there.
+                  TweenAnimationBuilder<double>(
+                    tween: Tween(end: speed * 3.6),
+                    duration: const Duration(milliseconds: 400),
+                    builder: (context, kmh, _) => Text(
+                      '${kmh.round()}',
+                      style: TextStyle(
+                        fontSize: 25,
+                        height: 1.1,
+                        fontWeight: FontWeight.w800,
+                        color: fast ? pinRed : colors.onSurface,
+                      ),
                     ),
                   ),
                   const Text('km/h', style: TextStyle(fontSize: 11)),
@@ -355,11 +378,13 @@ class _TripPanel extends StatelessWidget {
     required this.session,
     required this.bottomInset,
     required this.onExit,
+    required this.onStops,
   });
 
   final NavigationSession session;
   final double bottomInset;
   final VoidCallback onExit;
+  final VoidCallback onStops;
 
   @override
   Widget build(BuildContext context) {
@@ -408,9 +433,25 @@ class _TripPanel extends StatelessWidget {
                         color: colors.onSurfaceVariant,
                       ),
                     ),
+                    if (session.secondsToStop case final toStop?)
+                      Text(
+                        'Next stop: ${session.nextPlace.name} • '
+                        '${formatDuration(toStop)}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontSize: 14, color: colors.primary),
+                      ),
                   ],
                 ),
               ),
+              if (!session.arrived)
+                IconButton(
+                  tooltip: 'Stops',
+                  iconSize: 30,
+                  padding: const EdgeInsets.all(14),
+                  icon: const Icon(Icons.add_location_alt_outlined),
+                  onPressed: onStops,
+                ),
               IconButton(
                 tooltip: 'End navigation',
                 iconSize: 32,
@@ -516,4 +557,121 @@ class _StopSign extends StatelessWidget {
       ),
     );
   }
+}
+
+/// Offers a faster way that came up on the road.
+class _OfferCard extends StatelessWidget {
+  const _OfferCard({
+    required this.offer,
+    required this.onTake,
+    required this.onRefuse,
+  });
+
+  final RouteOffer offer;
+  final VoidCallback onTake;
+  final VoidCallback onRefuse;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    final route = offer.route;
+    return Material(
+      color: colors.surface,
+      elevation: 6,
+      borderRadius: BorderRadius.circular(20),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 12, 10, 8),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              '${formatDuration(offer.saves)} faster',
+              style: const TextStyle(
+                color: accentGreen,
+                fontSize: 20,
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+            Text(
+              [
+                if (route.via.isNotEmpty) 'via ${route.via}',
+                formatDistance(route.length),
+                if (route.hasToll) 'tolls',
+              ].join(' • '),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(color: colors.onSurfaceVariant),
+            ),
+            const SizedBox(height: 4),
+            Row(
+              children: [
+                Expanded(
+                  child: TextButton(
+                    onPressed: onRefuse,
+                    child: const Text('No thanks'),
+                  ),
+                ),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: FilledButton(
+                    onPressed: onTake,
+                    child: const Text('Take it'),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// The stops still ahead, inside a sheet.
+class TripStops extends StatelessWidget {
+  const TripStops({
+    super.key,
+    required this.session,
+    required this.onAdd,
+    required this.onRemove,
+  });
+
+  final NavigationSession session;
+  final VoidCallback onAdd;
+  final ValueChanged<Place> onRemove;
+
+  @override
+  Widget build(BuildContext context) => SafeArea(
+    child: ListenableBuilder(
+      listenable: session,
+      builder: (context, _) => ListView(
+        shrinkWrap: true,
+        children: [
+          const SectionTitle('Stops'),
+          for (final (i, stop) in session.stops.indexed)
+            ListTile(
+              leading: StopNumber(i + 1),
+              title: Text(stop.name),
+              trailing: IconButton(
+                tooltip: 'Leave out this stop',
+                icon: const Icon(Icons.close),
+                onPressed: () => onRemove(stop),
+              ),
+            ),
+          ListTile(
+            leading: const Icon(Icons.place, color: pinRed),
+            title: Text(session.destination.name),
+          ),
+          if (session.stops.length < TripPlanner.mostStops)
+            ListTile(
+              leading: const Icon(Icons.add_circle_outline),
+              title: const Text('Add a stop'),
+              subtitle: const Text('It becomes the next stop'),
+              onTap: onAdd,
+            ),
+        ],
+      ),
+    ),
+  );
 }

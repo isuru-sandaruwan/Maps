@@ -13,7 +13,15 @@ class TripPlanner extends ChangeNotifier {
   /// Finds the phone. Returns null after telling the person why it couldn't.
   final Future<GeoPoint?> Function() locate;
 
-  Place? destination;
+  /// More would make the list hard to use, and Mapbox takes 25 places at most.
+  static const mostStops = 9;
+
+  /// All places to go to, in order. The last one is the destination.
+  List<Place> places = const [];
+  Place? get destination => places.lastOrNull;
+  List<Place> get stops =>
+      places.isEmpty ? const [] : places.sublist(0, places.length - 1);
+
   TravelMode mode = TravelMode.driving;
   bool avoidTolls = false;
   bool avoidHighways = false;
@@ -26,13 +34,33 @@ class TripPlanner extends ChangeNotifier {
 
   TripRoute? get route => routes.elementAtOrNull(selected);
 
+  /// Goes to [place] before the destination.
+  Future<void> addStop(Place place) =>
+      _planThrough([...stops, place, ?destination]);
+
+  Future<void> removePlace(int index) =>
+      _planThrough([...places]..removeAt(index));
+
+  Future<void> movePlace(int from, int to) {
+    final moved = [...places];
+    moved.insert(to, moved.removeAt(from));
+    return _planThrough(moved);
+  }
+
+  Future<void> _planThrough(List<Place> all) {
+    places = all;
+    return plan();
+  }
+
+  /// Plans the trip again after changing what is given. [to] replaces only the
+  /// destination, and the stops before it stay.
   Future<void> plan({
     Place? to,
     TravelMode? by,
     bool? withoutTolls,
     bool? withoutHighways,
   }) async {
-    destination = to ?? destination;
+    if (to != null) places = [...stops, to];
     mode = by ?? mode;
     avoidTolls = withoutTolls ?? avoidTolls;
     avoidHighways = withoutHighways ?? avoidHighways;
@@ -54,8 +82,11 @@ class TripPlanner extends ChangeNotifier {
     } else {
       try {
         found = await service.routes(
-          from,
-          (latitude: place.latitude, longitude: place.longitude),
+          [
+            from,
+            for (final p in places)
+              (latitude: p.latitude, longitude: p.longitude),
+          ],
           mode: mode,
           avoidTolls: avoidTolls,
           avoidHighways: avoidHighways,
@@ -78,7 +109,7 @@ class TripPlanner extends ChangeNotifier {
 
   void clear() {
     _request++;
-    destination = null;
+    places = const [];
     routes = const [];
     loading = false;
     error = null;

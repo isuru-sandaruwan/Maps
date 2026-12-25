@@ -26,7 +26,7 @@ abstract final class Config {
     defaultValue: 'https://overpass-api.de/api/interpreter',
   );
 
-  static const userAgent = 'MapsAndroidApp/0.4';
+  static const userAgent = 'MapsAndroidApp/0.5';
 
   /// Where the map opens before the phone's location is known: Colombo.
   static const startLatitude = 6.9271;

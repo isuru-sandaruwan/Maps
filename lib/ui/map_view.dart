@@ -13,6 +13,16 @@ import '../models/place.dart';
 import '../models/trip_route.dart';
 import 'theme.dart';
 
+/// The camera behind the vehicle. Leaving out [top] logical pixels moves the
+/// vehicle down on the screen, to show more of the road ahead.
+typedef VehicleView = ({
+  GeoPoint point,
+  double bearing,
+  double zoom,
+  double pitch,
+  double top,
+});
+
 /// The map, with the result dots and the pin of the selected place on it.
 class MapView extends StatefulWidget {
   const MapView({
@@ -29,8 +39,8 @@ class MapView extends StatefulWidget {
     required this.onGesture,
     this.routes = const [],
     this.selectedRoute = 0,
-    this.travelled,
-    this.vehicle,
+    this.stops = const [],
+    this.onRouteTap,
     this.showCompass = true,
     this.creditBottom = 0,
   });
@@ -58,11 +68,11 @@ class MapView extends StatefulWidget {
   final List<TripRoute> routes;
   final int selectedRoute;
 
-  /// How far along the selected route the trip is, drawn in grey behind.
-  final ({int segment, GeoPoint point})? travelled;
+  /// Places on the way, drawn with their number.
+  final List<Place> stops;
 
-  /// The arrow on the map while the camera isn't following it.
-  final ({GeoPoint point, double bearing})? vehicle;
+  /// Called with the place in [routes] of a paler route that was tapped.
+  final ValueChanged<int>? onRouteTap;
 
   @override
   State<MapView> createState() => MapViewState();
@@ -71,7 +81,8 @@ class MapView extends StatefulWidget {
 class MapViewState extends State<MapView> {
   static const _results = 'results', _selected = 'selected', _pin = 'pin';
   static const _otherRoutes = 'route-others', _route = 'route';
-  static const _passed = 'route-passed', _chevron = 'chevron';
+  static const _passed = 'route-passed', _passedEnd = 'route-passed-end';
+  static const _chevron = 'chevron', _stops = 'stops';
   static const _vehicle = 'vehicle';
 
   mb.MapboxMap? _map;
@@ -109,26 +120,32 @@ class MapViewState extends State<MapView> {
     );
   }
 
-  /// Moves the camera to [point] over about a second, which joins up with the
-  /// next position from the phone into one smooth movement. Leaving out [top]
-  /// logical pixels moves the point down on the screen.
-  Future<void> follow(
-    GeoPoint point, {
-    required double bearing,
-    required double zoom,
-    required bool tilted,
-    required double top,
-  }) async {
-    await _map?.easeTo(
-      mb.CameraOptions(
-        center: _point(point),
-        bearing: bearing,
-        zoom: zoom,
-        pitch: tilted ? 55 : 0,
-        padding: _insets(top: top),
-      ),
-      _over(1000),
-    );
+  static mb.CameraOptions _behind(VehicleView view) => mb.CameraOptions(
+    center: _point(view.point),
+    bearing: view.bearing,
+    zoom: view.zoom,
+    pitch: view.pitch,
+    padding: _insets(top: view.top),
+  );
+
+  /// Flies to [view], to follow the vehicle from there.
+  Future<void> flyBehind(VehicleView view, int milliseconds) async =>
+      _map?.easeTo(_behind(view), _over(milliseconds));
+
+  bool _following = false;
+
+  /// Shows [view] at once. Called for every picture on the screen, so it skips
+  /// those that come faster than the map can take them.
+  Future<void> follow(VehicleView view) async {
+    if (_following) return;
+    _following = true;
+    try {
+      await _map?.setCamera(_behind(view));
+    } on Exception catch (e) {
+      debugPrint('Map did not move: $e');
+    } finally {
+      _following = false;
+    }
   }
 
   /// Flat and facing north, like a paper map.
@@ -275,11 +292,15 @@ class MapViewState extends State<MapView> {
       unawaited(_updateResults());
     }
     if (!identical(oldWidget.routes, widget.routes) ||
-        oldWidget.selectedRoute != widget.selectedRoute ||
-        oldWidget.travelled != widget.travelled) {
+        oldWidget.selectedRoute != widget.selectedRoute) {
       unawaited(_updateRoutes());
     }
-    if (oldWidget.vehicle != widget.vehicle) unawaited(_updateVehicle());
+    if (!listEquals(
+      [for (final p in oldWidget.stops) p.id],
+      [for (final p in widget.stops) p.id],
+    )) {
+      unawaited(_updateStops());
+    }
     if (oldWidget.selected?.id != widget.selected?.id) {
       unawaited(_updateSelected());
     }
@@ -309,6 +330,7 @@ class MapViewState extends State<MapView> {
         (_otherRoutes, 7.0),
         (_route, 10.0),
         (_passed, 10.0),
+        (_passedEnd, 10.0),
       ]) {
         await source(id);
         for (final edge in [true, false]) {
@@ -361,6 +383,31 @@ class MapViewState extends State<MapView> {
           'circle-stroke-width': 2.5,
         },
       });
+      await source(_stops);
+      await layer({
+        'id': '$_stops-disc',
+        'type': 'circle',
+        'source': _stops,
+        'paint': {
+          'circle-radius': 12,
+          'circle-color': '#e8590c',
+          'circle-stroke-color': '#ffffff',
+          'circle-stroke-width': 2.5,
+        },
+      });
+      await layer({
+        'id': _stops,
+        'type': 'symbol',
+        'source': _stops,
+        'layout': {
+          'text-field': ['get', 'number'],
+          'text-font': ['Noto Sans Bold'],
+          'text-size': 13,
+          'text-allow-overlap': true,
+          'text-ignore-placement': true,
+        },
+        'paint': {'text-color': '#ffffff'},
+      });
       await source(_selected);
       await layer({
         'id': _selected,
@@ -377,9 +424,12 @@ class MapViewState extends State<MapView> {
     _styleReady = true;
     // The widget may have changed while the layers were being added.
     await _updateRoutes();
-    await _updateVehicle();
+    await _updateStops();
     await _updateResults();
     await _updateSelected();
+    final vehicle = _shownVehicle;
+    _shownVehicle = null;
+    if (vehicle != null) await showVehicle(vehicle);
   }
 
   Future<void> _setData(String source, Map<String, dynamic> data) async {
@@ -400,40 +450,90 @@ class MapViewState extends State<MapView> {
 
   Future<void> _updateRoutes() async {
     final chosen = widget.routes.elementAtOrNull(widget.selectedRoute);
-    final done = widget.travelled;
+    _passedPoints = 0;
+    _drawingRoutes++;
     const others = (color: '#a9c3f0', edge: '#7f9fd6');
-    const passed = (color: '#a9b0bb', edge: '#8b93a0');
     await _setData(
       _otherRoutes,
-      _lines([
-        for (final route in widget.routes)
-          if (!identical(route, chosen)) (route.points, others),
-      ]),
+      _lines(
+        [
+          for (final route in widget.routes)
+            if (!identical(route, chosen)) (route.points, others),
+        ],
+        numbers: [
+          for (final (i, route) in widget.routes.indexed)
+            if (!identical(route, chosen)) i,
+        ],
+      ),
     );
     await _setData(
       _route,
-      _lines(chosen == null ? const [] : _byTraffic(chosen, done)),
+      _lines(chosen == null ? const [] : _byTraffic(chosen)),
     );
-    await _setData(
-      _passed,
-      _lines([
-        if (chosen != null && done != null)
-          ([...chosen.points.take(done.segment + 1), done.point], passed),
-      ]),
-    );
+    await _setData(_passed, _lines(const []));
+    await _setData(_passedEnd, _lines(const []));
+    _drawingRoutes--;
   }
 
-  /// What is left of [route], cut where the traffic changes.
+  // How many points of the route the long grey line covers. A short one from
+  // there to the vehicle changes all the time, which is much less to draw.
+  int _passedPoints = 0;
+  bool _passing = false;
+  int _drawingRoutes = 0;
+
+  /// Draws the first [metres] of the selected route in grey.
+  Future<void> showTravelled(double metres) async {
+    final route = widget.routes.elementAtOrNull(widget.selectedRoute);
+    if (!_styleReady || _passing || _drawingRoutes > 0 || route == null) {
+      return;
+    }
+    _passing = true;
+    try {
+      const look = (color: '#a9b0bb', edge: '#8b93a0');
+      var next = _passedPoints;
+      while (next < route.points.length && route.along[next] <= metres) {
+        next++;
+      }
+      if (next - _passedPoints > 40 || _passedPoints == 0 && next > 1) {
+        await _setData(
+          _passed,
+          _lines([(route.points.sublist(0, next), look)]),
+        );
+        // Another route may have come meanwhile, which starts afresh.
+        if (!identical(
+          route,
+          widget.routes.elementAtOrNull(widget.selectedRoute),
+        )) {
+          return;
+        }
+        _passedPoints = next;
+      }
+      await _setData(
+        _passedEnd,
+        _lines([
+          (
+            [
+              ...route.points.getRange(max(0, _passedPoints - 1), next),
+              route.pointAt(metres),
+            ],
+            look,
+          ),
+        ]),
+      );
+    } finally {
+      _passing = false;
+    }
+  }
+
+  /// [route], cut where the traffic changes.
   static List<(List<GeoPoint>, ({String color, String edge}))> _byTraffic(
     TripRoute route,
-    ({int segment, GeoPoint point})? done,
   ) {
     final points = route.points, last = points.length - 1;
     Traffic at(int i) => route.traffic.elementAtOrNull(i) ?? Traffic.unknown;
     final pieces = <(List<GeoPoint>, ({String color, String edge}))>[];
-    var i = done?.segment ?? 0;
-    var piece = [done?.point ?? points.first];
-    for (; i < last; i++) {
+    var piece = [points.first];
+    for (var i = 0; i < last; i++) {
       piece.add(points[i + 1]);
       if (i + 1 == last || at(i + 1) != at(i)) {
         pieces.add((piece, _busy[at(i)] ?? _plain));
@@ -443,8 +543,17 @@ class MapViewState extends State<MapView> {
     return pieces;
   }
 
-  Future<void> _updateVehicle() async {
-    final vehicle = widget.vehicle;
+  ({GeoPoint point, double bearing})? _shownVehicle;
+  bool _placingVehicle = false;
+
+  /// Shows the arrow on the map, for while the camera isn't following it.
+  Future<void> showVehicle(({GeoPoint point, double bearing})? vehicle) async {
+    if (vehicle == null && _shownVehicle == null) return;
+    // Skips pictures that come faster than the map can take them.
+    if (_placingVehicle && vehicle != null) return;
+    _shownVehicle = vehicle;
+    if (!_styleReady) return;
+    _placingVehicle = true;
     await _setData(_vehicle, {
       'type': 'FeatureCollection',
       'features': [
@@ -459,14 +568,31 @@ class MapViewState extends State<MapView> {
           },
       ],
     });
+    _placingVehicle = false;
   }
 
-  static Map<String, dynamic> _lines(
-    List<(List<GeoPoint>, ({String color, String edge}))> lines,
-  ) => {
+  Future<void> _updateStops() => _setData(_stops, {
     'type': 'FeatureCollection',
     'features': [
-      for (final (line, look) in lines)
+      for (final (i, stop) in widget.stops.indexed)
+        {
+          'type': 'Feature',
+          'geometry': {
+            'type': 'Point',
+            'coordinates': [stop.longitude, stop.latitude],
+          },
+          'properties': {'number': '${i + 1}'},
+        },
+    ],
+  });
+
+  static Map<String, dynamic> _lines(
+    List<(List<GeoPoint>, ({String color, String edge}))> lines, {
+    List<int>? numbers,
+  }) => {
+    'type': 'FeatureCollection',
+    'features': [
+      for (final (i, (line, look)) in lines.indexed)
         if (line.length > 1)
           {
             'type': 'Feature',
@@ -476,7 +602,11 @@ class MapViewState extends State<MapView> {
                 for (final p in line) [p.longitude, p.latitude],
               ],
             },
-            'properties': {'color': look.color, 'edge': look.edge},
+            'properties': {
+              'color': look.color,
+              'edge': look.edge,
+              'number': ?numbers?[i],
+            },
           },
     ],
   };
@@ -516,6 +646,13 @@ class MapViewState extends State<MapView> {
     final known = widget.results.where((p) => p.id == id).firstOrNull;
     if (known != null) return widget.onPlaceTap(known);
 
+    if (widget.onRouteTap case final onRouteTap?) {
+      final lines = await _around(tap, _otherRoutes);
+      if (!mounted) return;
+      final number = (lines.firstOrNull?['properties'] as Map?)?['number'];
+      if (number is num) return onRouteTap(number.toInt());
+    }
+
     if (!widget.showPlaces) return widget.onEmptyTap();
     final poi = await _nearest(tap, poiLayerId);
     if (!mounted) return;
@@ -537,9 +674,9 @@ class MapViewState extends State<MapView> {
         : null;
   }
 
-  /// The thing of [layer] nearest to the tap. A finger covers more than a
-  /// point, so this looks in a square around it.
-  Future<Map<dynamic, dynamic>?> _nearest(
+  /// The things of [layer] at the tap. A finger covers more than a point, so
+  /// this looks in a square around it.
+  Future<List<Map<dynamic, dynamic>>> _around(
     mb.MapContentGestureContext tap,
     String layer,
   ) async {
@@ -559,6 +696,17 @@ class MapViewState extends State<MapView> {
     } on Exception catch (e) {
       debugPrint('Map could not be searched: $e');
     }
+    return [
+      for (final f in found ?? const <mb.QueriedRenderedFeature?>[])
+        ?f?.queriedFeature.feature,
+    ];
+  }
+
+  /// The point of [layer] nearest to the tap.
+  Future<Map<dynamic, dynamic>?> _nearest(
+    mb.MapContentGestureContext tap,
+    String layer,
+  ) async {
     final here = tap.point.coordinates;
     double distance(Object? f) {
       final p = _pointOf(f)!;
@@ -566,9 +714,8 @@ class MapViewState extends State<MapView> {
     }
 
     final features = [
-      for (final f in found ?? const <mb.QueriedRenderedFeature?>[])
-        if (_pointOf(f?.queriedFeature.feature) != null)
-          f!.queriedFeature.feature,
+      for (final f in await _around(tap, layer))
+        if (_pointOf(f) != null) f,
     ];
     if (features.isEmpty) return null;
     return features.reduce((a, b) => distance(a) <= distance(b) ? a : b);

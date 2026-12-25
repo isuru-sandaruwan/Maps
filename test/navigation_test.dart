@@ -8,6 +8,10 @@ import 'package:maps/models/trip_route.dart';
 import 'package:maps/services/navigation_session.dart';
 import 'package:maps/services/route_service.dart';
 import 'package:maps/services/route_tracker.dart';
+import 'package:maps/services/trip_planner.dart';
+import 'package:maps/services/vehicle_motion.dart';
+
+import 'dart:convert';
 
 import 'fakes.dart';
 
@@ -21,8 +25,9 @@ Iterable<Fix> drive(
   TripRoute route, {
   double speed = 11,
   double noise = 0,
+  int seed = 7,
 }) sync* {
-  final random = Random(7);
+  final random = Random(seed);
   var segment = 0;
   for (var at = 0.0; at < route.length; at += speed) {
     while (route.along[segment + 1] < at) {
@@ -115,7 +120,6 @@ void main() {
     expect(tracker.update(off).offRoute, isFalse);
     expect(tracker.update(Fix(on)).offRoute, isFalse);
     expect(tracker.update(off).offRoute, isFalse);
-    expect(tracker.update(off).offRoute, isFalse);
     expect(tracker.update(off).offRoute, isTrue);
   });
 
@@ -139,7 +143,9 @@ void main() {
     FakeSpeaker? speaker,
     TravelMode mode = TravelMode.driving,
     DateTime Function()? clock,
+    List<Place> stops = const [],
   }) => NavigationSession(
+    stops: stops,
     route: route ?? colomboRoutes().first,
     destination: hall,
     mode: mode,
@@ -164,7 +170,7 @@ void main() {
       fixes.add(off);
     }
     await pumpEventQueue();
-    expect(speaker.said, contains('Finding a new route.'));
+    expect(speaker.said, hasLength(2)); // Straight to the first instruction.
     expect(service.asked, hasLength(1)); // Not once per position.
     expect(service.asked.single.heading, 90);
     expect(session.route, isNot(same(first)));
@@ -198,16 +204,16 @@ void main() {
     }
 
     await send(10);
-    expect(service.asked, hasLength(1));
+    expect(service.asked, hasLength(2)); // In advance, and once more.
     expect(session.route, same(first));
     expect(session.rerouteError, contains('No connection'));
     now = now.add(const Duration(seconds: 21));
     await send(1);
-    expect(service.asked, hasLength(2));
+    expect(service.asked, hasLength(3));
     session.dispose();
   });
 
-  group('every two minutes', () {
+  group('every eight minutes', () {
     TripRoute timed(TripRoute r, double factor) => TripRoute(
       points: r.points,
       steps: [
@@ -225,8 +231,10 @@ void main() {
     );
 
     Future<(NavigationSession, FakeSpeaker, FakeRoutes)> after(
-      List<TripRoute> Function() answer,
-    ) async {
+      List<TripRoute> Function() answer, {
+      int requests = 1,
+      Future<void> Function(Future<void> Function(Fix) add)? then,
+    }) async {
       var now = DateTime(2026);
       final service = FakeRoutes(answer), speaker = FakeSpeaker();
       final fixes = StreamController<Fix>();
@@ -241,10 +249,14 @@ void main() {
       fixes.add(at);
       await pumpEventQueue();
       expect(service.asked, isEmpty);
-      now = now.add(const Duration(minutes: 2));
+      now = now.add(const Duration(minutes: 8));
       fixes.add(at);
       await pumpEventQueue();
-      expect(service.asked, hasLength(1));
+      expect(service.asked, hasLength(requests));
+      await then?.call((fix) async {
+        fixes.add(fix);
+        await pumpEventQueue(times: 2);
+      });
       return (session, speaker, service);
     }
 
@@ -256,17 +268,343 @@ void main() {
       expect(session.route.points, all[0].points);
       expect(session.progress!.secondsLeft, greaterThan(all[0].seconds));
       // The bar goes on from where it was.
-      expect(session.travelledBefore, closeTo(all[0].along[3], 1));
+      expect(
+        session.travelledBefore + session.progress!.travelled,
+        closeTo(all[0].along[3], 1),
+      );
+      expect(session.offer, isNull);
       expect(speaker.said, isNot(contains(contains('faster route'))));
     });
 
-    test('a much faster route is taken, and said', () async {
+    test('a faster route is offered, not taken by itself', () async {
       final all = colomboRoutes();
       final (session, speaker, _) = await after(
         () => [all[1], timed(all[0], 2)],
       );
+      expect(session.route.points, all[0].points);
+      expect(session.offer!.route.points, all[1].points);
+      expect(session.offer!.saves, 2 * all[0].seconds - all[1].seconds);
+      expect(speaker.said.last, contains('faster route is available'));
+
+      session.takeOffer();
       expect(session.route.points, all[1].points);
-      expect(speaker.said.last, contains('faster route'));
+      expect(session.offer, isNull);
+    });
+
+    test('a refused route is not offered again', () async {
+      var now = DateTime(2026);
+      final all = colomboRoutes();
+      final fixes = StreamController<Fix>();
+      final session = startSession(
+        FakeRoutes(() => [all[1], timed(all[0], 2)]),
+        fixes.stream,
+        clock: () => now,
+      );
+      addTearDown(session.dispose);
+      Future<void> later() async {
+        now = now.add(const Duration(minutes: 8));
+        fixes.add(Fix(all[0].points[3], speed: 10));
+        await pumpEventQueue();
+      }
+
+      await later();
+      expect(session.offer, isNotNull);
+      session.refuseOffer();
+      await later();
+      expect(session.offer, isNull);
+    });
+
+    test('asks for the present route when Mapbox leaves it out', () async {
+      final all = colomboRoutes();
+      var calls = 0;
+      final (session, _, service) = await after(
+        () => calls++ == 0 ? [all[1]] : [timed(all[0], 3)],
+        requests: 2,
+      );
+      expect(service.asked.last.passing, isNotEmpty);
+      expect(session.offer!.saves, 3 * all[0].seconds - all[1].seconds);
+    });
+
+    test('turning onto the offered route takes it without asking', () async {
+      final all = colomboRoutes();
+      final (session, _, service) = await after(
+        () => [all[1], timed(all[0], 2)],
+        then: (add) async {
+          for (final fix in drive(all[1])) {
+            await add(fix);
+          }
+        },
+      );
+      expect(session.route.points, all[1].points);
+      expect(session.arrived, isTrue);
+      expect(service.asked, hasLength(1));
+    });
+  });
+
+  group('a missed turn', () {
+    // 1 km east, then a left turn to the north.
+    const start = (latitude: 6.9, longitude: 79.86);
+    final corner = shifted(start, 1000, 0);
+    final route = TripRoute(
+      points: [start, corner, shifted(corner, 0, 2000)],
+      steps: [
+        for (final (i, turn) in [Turn.straight, Turn.left, Turn.arrive].indexed)
+          RouteStep(
+            turn: turn,
+            instruction: '$turn',
+            streets: const [],
+            start: [0.0, 1000.0, 3000.0][i],
+            length: [1000.0, 2000.0, 0.0][i],
+            seconds: [90.0, 180.0, 0.0][i],
+          ),
+      ],
+      seconds: 270,
+    );
+
+    for (final (kmh, noise) in [(30, 0.0), (50, 4.0), (80, 4.0)]) {
+      test('is noticed within 3.5 seconds at $kmh km/h', () async {
+        final random = Random(3), service = FakeRoutes(() => [route]);
+        final fixes = StreamController<Fix>();
+        var now = DateTime(2026);
+        final session = startSession(
+          service,
+          fixes.stream,
+          route: route,
+          clock: () => now,
+        );
+        addTearDown(session.dispose);
+        final speed = kmh / 3.6;
+        double? asked, certain;
+        for (var x = 700.0; certain == null; x += speed) {
+          now = now.add(const Duration(seconds: 1));
+          double wrong() => (random.nextDouble() * 2 - 1) * noise;
+          fixes.add(
+            Fix(
+              shifted(start, x + wrong(), wrong()),
+              speed: speed,
+              heading: 90,
+              time: now,
+            ),
+          );
+          // Before the answer comes back.
+          await Future<void>.value();
+          if (service.asked.isNotEmpty) asked ??= (x - 1000) / speed;
+          if (session.progress!.offRoute) certain = (x - 1000) / speed;
+          expect(x, lessThan(1300));
+        }
+        await pumpEventQueue();
+        printOnFailure('asked after $asked s, certain after $certain s');
+        expect(certain, inInclusiveRange(0, 3.5));
+        expect(asked, inInclusiveRange(0, certain));
+        expect(service.asked.first.clearAhead, greaterThan(20));
+      });
+    }
+  });
+
+  test('ordinary drives are never taken for a missed turn', () {
+    for (final route in colomboRoutes()) {
+      for (final (speed, noise) in [(6.0, 8.0), (11.0, 10.0), (17.0, 12.0)]) {
+        for (var seed = 0; seed < 10; seed++) {
+          final tracker = RouteTracker(route, TravelMode.driving);
+          for (final fix in drive(
+            route,
+            speed: speed,
+            noise: noise,
+            seed: seed,
+          )) {
+            expect(tracker.update(fix).offRoute, isFalse);
+          }
+        }
+      }
+    }
+  });
+
+  test('the vehicle glides: no jumps, never back, close to the truth', () {
+    final route = colomboRoutes().first;
+    final tracker = RouteTracker(route, TravelMode.driving);
+    final motion = VehicleMotion();
+    final random = Random(5);
+    var now = DateTime(2026);
+    var truth = 0.0, speed = 0.0, last = 0.0, worst = 0.0, longest = 0.0;
+    ({GeoPoint point, double bearing})? before;
+    for (var frame = 0; truth < route.length - 60; frame++) {
+      // Speeds up, slows down and stops again and again, like in a town.
+      final aim = (frame ~/ 900).isEven ? 14.0 : 0.0;
+      speed += (aim - speed).clamp(-3 / 60, 2 / 60);
+      truth += speed / 60;
+      now = now.add(const Duration(microseconds: 16667));
+      if (frame % 60 == 0) {
+        // Measured 0.4 seconds ago, up to 4 metres wrong.
+        final at = max(0.0, truth - speed * 0.4);
+        double wrong() => (random.nextDouble() * 2 - 1) * 4;
+        final fix = Fix(
+          shifted(route.pointAt(at), wrong(), wrong()),
+          speed: speed,
+          heading: speed > 1
+              ? bearingBetween(route.pointAt(at), route.pointAt(at + 5))
+              : null,
+          time: now.subtract(const Duration(milliseconds: 400)),
+        );
+        motion.update(route, tracker.update(fix), fix, now);
+      }
+      final shown = motion.at(now)!;
+      expect(motion.along!, greaterThanOrEqualTo(last));
+      last = motion.along!;
+      if (frame > 120) {
+        worst = max(worst, (motion.along! - truth).abs());
+        longest = max(longest, metresBetween(before!.point, shown.point));
+        expect(angleBetween(before.bearing, shown.bearing), lessThan(9));
+      }
+      before = shown;
+    }
+    printOnFailure('off by $worst m, longest step $longest m');
+    expect(worst, lessThan(9));
+    expect(longest, lessThan(0.5)); // 14 m/s is 0.23 m in each picture.
+  });
+
+  group('stops', () {
+    /// The first route cut in two legs at the start of its fourth step.
+    TripRoute twoLegs() {
+      final json = jsonDecode(routeTexts.first) as Map<String, dynamic>;
+      final leg = (json['legs'] as List).single as Map<String, dynamic>;
+      final steps = (leg['steps'] as List).cast<Map<String, dynamic>>();
+      final notes = leg['annotation'] as Map<String, dynamic>;
+      final cut = [
+        for (final step in steps.take(3))
+          decodePolyline(step['geometry'] as String).length - 1,
+      ].fold(0, (a, b) => a + b);
+      Map<String, Object> half(
+        List<Map<String, dynamic>> steps,
+        List<dynamic> Function(List<dynamic>) part,
+      ) => {
+        'steps': steps,
+        'annotation': {
+          for (final MapEntry(:key, :value) in notes.entries)
+            key: part(value as List),
+        },
+      };
+      json['legs'] = [
+        half([
+          ...steps.take(3),
+          {
+            'maneuver': {'type': 'arrive', 'instruction': 'Your first stop'},
+            'geometry': steps.last['geometry'],
+            'duration': 0,
+          },
+        ], (l) => l.sublist(0, cut)),
+        half(steps.sublist(3), (l) => l.sublist(cut)),
+      ];
+      return TripRoute.fromMapbox(json);
+    }
+
+    Place placeAt(GeoPoint p, String name) =>
+        Place(name: name, latitude: p.latitude, longitude: p.longitude);
+
+    test('a route through a stop reads as one line', () {
+      final whole = colomboRoutes().first, route = twoLegs();
+      expect(route.points, whole.points);
+      expect(route.legEnds, hasLength(2));
+      expect(route.legEnds.first, whole.steps[3].start);
+      expect(route.legEnds.last, route.length);
+      expect(route.traffic, whole.traffic);
+      expect(route.limits, whole.limits);
+      expect(route.steps.where((s) => s.isDestination), hasLength(2));
+    });
+
+    test('are passed one by one, and new routes keep the rest', () async {
+      final route = twoLegs();
+      final cafe = placeAt(route.pointAt(route.legEnds.first), 'Cafe');
+      final service = FakeRoutes(), speaker = FakeSpeaker();
+      final fixes = StreamController<Fix>();
+      final session = startSession(
+        service,
+        fixes.stream,
+        route: route,
+        speaker: speaker,
+        stops: [cafe],
+      );
+      addTearDown(session.dispose);
+      final off = Fix(shifted(route.points[20], -900, 0), speed: 10);
+      expect(session.nextPlace, cafe);
+      expect(session.secondsToStop, lessThan(route.seconds));
+      for (final fix in drive(route)) {
+        fixes.add(fix);
+        await pumpEventQueue(times: 2);
+        if (session.stops.isEmpty) break;
+      }
+      expect(speaker.said, contains('Your first stop'));
+      expect(session.nextPlace, hall);
+      expect(session.secondsToStop, isNull);
+      expect(service.asked, isEmpty);
+
+      for (var i = 0; i < 3; i++) {
+        fixes.add(off);
+        await pumpEventQueue();
+      }
+      expect(service.asked.single.points, hasLength(2)); // Not the cafe again.
+    });
+
+    test('a missed turn before a stop still leads to the stop', () async {
+      final route = twoLegs();
+      final cafe = placeAt(route.pointAt(route.legEnds.first), 'Cafe');
+      final service = FakeRoutes(() => [twoLegs()]);
+      final fixes = StreamController<Fix>();
+      final session = startSession(
+        service,
+        fixes.stream,
+        route: route,
+        stops: [cafe],
+      );
+      addTearDown(session.dispose);
+      for (var i = 0; i < 3; i++) {
+        fixes.add(Fix(shifted(route.points[5], 400, 0), speed: 10));
+        await pumpEventQueue();
+      }
+      expect(service.asked.single.points, hasLength(3));
+      expect(session.stops, [cafe]);
+    });
+
+    test('can be added and left out while driving', () async {
+      final service = FakeRoutes(() => [twoLegs()]);
+      final fixes = StreamController<Fix>();
+      final session = startSession(service, fixes.stream);
+      addTearDown(session.dispose);
+      final cafe = placeAt(twoLegs().pointAt(twoLegs().legEnds.first), 'Cafe');
+      expect(await session.addStop(cafe), isTrue);
+      expect(service.asked.last.points, hasLength(3));
+      expect(session.route.legEnds, hasLength(2));
+      expect(session.nextPlace, cafe);
+
+      service.answer = () => throw const RouteException('No connection.');
+      expect(await session.removeStop(cafe), isFalse);
+      expect(session.stops, [cafe]); // Nothing changes without an answer.
+      service.answer = null;
+      expect(await session.removeStop(cafe), isTrue);
+      expect(session.stops, isEmpty);
+    });
+
+    test('are planned in order, and can be moved and removed', () async {
+      final service = FakeRoutes();
+      final planner = TripPlanner(
+        service,
+        locate: () async => (latitude: 6.93, longitude: 79.85),
+      );
+      final [a, b, end] = [
+        for (final (i, name) in ['A', 'B', 'End'].indexed)
+          Place(name: name, latitude: 6.9 + i / 100, longitude: 79.86),
+      ];
+      List<String> names() => [for (final p in planner.places) p.name];
+      await planner.plan(to: end);
+      await planner.addStop(a);
+      await planner.addStop(b);
+      expect(names(), ['A', 'B', 'End']);
+      expect(service.asked.last.points, hasLength(4));
+      expect(service.asked.last.points[1].latitude, a.latitude);
+      await planner.movePlace(0, 2);
+      expect(names(), ['B', 'End', 'A']);
+      await planner.removePlace(1);
+      expect(names(), ['B', 'A']);
+      expect(planner.destination, a);
     });
   });
 
@@ -283,16 +621,22 @@ void main() {
     const from = (latitude: 6.93, longitude: 79.85);
     const to = (latitude: 6.90, longitude: 79.86);
     final found = await MapboxRouteService().routes(
-      from,
-      to,
+      [from, from, to],
       mode: TravelMode.motorcycle,
       avoidTolls: true,
       heading: -90,
+      clearAhead: 40,
+      passing: {1},
     );
     expect(found, hasLength(3));
     expect(calls.single, {
-      'from': [79.85, 6.93],
-      'to': [79.86, 6.90],
+      'points': [
+        [79.85, 6.93],
+        [79.85, 6.93],
+        [79.86, 6.90],
+      ],
+      'stops': [0, 2],
+      'clearAhead': 40.0,
       'profile': 'driving-traffic',
       'alternatives': true,
       'heading': 270.0,
@@ -305,7 +649,7 @@ void main() {
     ]) {
       answer = PlatformException(code: code);
       await expectLater(
-        MapboxRouteService().routes(from, to),
+        MapboxRouteService().routes([from, to]),
         throwsA(
           isA<RouteException>().having(
             (e) => e.message,
