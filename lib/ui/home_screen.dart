@@ -6,7 +6,6 @@ import 'package:geolocator/geolocator.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 
-import '../color_theme.dart';
 import '../config.dart';
 import '../map_style.dart';
 import '../models/category.dart';
@@ -27,6 +26,7 @@ import 'routes_page.dart';
 import 'search_screen.dart';
 import 'theme.dart';
 import 'vehicle_marker.dart';
+import 'vehicle_sheet.dart';
 import 'widgets.dart';
 
 enum _Tab { explore, routes, me }
@@ -540,21 +540,15 @@ class _HomeScreenState extends State<HomeScreen>
   void _chooseIcon(NavigationSession trip) => showModalBottomSheet<void>(
     context: context,
     showDragHandle: true,
-    builder: (context) => SafeArea(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          const SectionTitle('Your icon on the map'),
-          VehiclePicker(
-            chosen: widget.library.vehicleIcon(trip.mode),
-            onPick: (icon) {
-              widget.library.setVehicleIcon(trip.mode, icon);
-              Navigator.pop(context);
-            },
-          ),
-        ],
-      ),
+    isScrollControlled: true,
+    constraints: BoxConstraints(
+      maxHeight: MediaQuery.sizeOf(context).height * 0.9,
+    ),
+    builder: (context) => VehicleSheet(
+      icon: widget.library.vehicleIcon(trip.mode),
+      color: widget.library.vehicleColor(trip.mode),
+      onDone: (icon, color) =>
+          widget.library.setVehicle(trip.mode, icon, color),
     ),
   );
 
@@ -653,8 +647,9 @@ class _HomeScreenState extends State<HomeScreen>
     final trip = _trip;
     final planning = _tab == _Tab.routes && _selected == null;
     final detailed = trip != null && library.tripView == TripView.detailed;
-    final icon = library.vehicleIcon(trip?.mode ?? _planner.mode);
-    final iconSize = icon.size(fromBehind: library.tripView != TripView.flat);
+    final mode = trip?.mode ?? _planner.mode;
+    final icon = library.vehicleIcon(mode);
+    final iconColor = library.vehicleColor(mode);
     return PopScope(
       canPop:
           _trip == null &&
@@ -702,6 +697,7 @@ class _HomeScreenState extends State<HomeScreen>
                             ? null
                             : trip.progress?.step ?? 1,
                         vehicleIcon: icon,
+                        vehicleColor: iconColor,
                         detailed: detailed,
                         showCompass: trip == null,
                         creditBottom: trip == null
@@ -737,11 +733,12 @@ class _HomeScreenState extends State<HomeScreen>
                     ),
                   ),
                 Positioned(
-                  left: box.maxWidth / 2 - iconSize / 2,
-                  top: box.maxHeight * _arrowAt - iconSize / 2,
+                  left: box.maxWidth / 2 - icon.size / 2,
+                  top: box.maxHeight * _arrowAt - icon.size / 2,
                   child: IgnorePointer(
                     child: VehicleMarker(
                       icon: icon,
+                      color: iconColor,
                       fromBehind: library.tripView != TripView.flat,
                     ),
                   ),
@@ -835,7 +832,7 @@ class _HomeScreenState extends State<HomeScreen>
   }
 
   // Making the style takes a moment, and it hardly ever changes.
-  final _styles = <(bool, bool, bool, bool, bool, ColorTheme, bool), String>{};
+  final _styles = <(bool, bool, bool, bool, bool, MapPalette, bool), String>{};
   String _style(bool night, bool detailed) {
     final library = widget.library;
     final look = (
@@ -844,7 +841,9 @@ class _HomeScreenState extends State<HomeScreen>
       library.showPlaces,
       library.showTraffic,
       library.satellite,
-      library.colorTheme,
+      !night && library.naturalColors
+          ? MapPalette.natural
+          : library.colorTheme.map(night: night),
       detailed,
     );
     return _styles[look] ??= buildMapStyle(
@@ -853,7 +852,7 @@ class _HomeScreenState extends State<HomeScreen>
       showPlaces: look.$3,
       showTraffic: look.$4,
       satellite: look.$5,
-      palette: look.$6.map(night: night),
+      palette: look.$6,
       detailed: detailed,
     );
   }
@@ -1174,6 +1173,19 @@ class _HomeScreenState extends State<HomeScreen>
                 const SectionTitle('Colours'),
                 ThemePicker(library: library),
                 const SectionTitle('Map details'),
+                SwitchListTile(
+                  secondary: const Icon(Icons.landscape_outlined),
+                  title: const Text('Natural colours'),
+                  subtitle: Text(
+                    library.satellite
+                        ? 'Not used on satellite images'
+                        : 'Green, sand and blue on the day map',
+                  ),
+                  value: library.naturalColors && !library.satellite,
+                  onChanged: library.satellite
+                      ? null
+                      : (on) => library.naturalColors = on,
+                ),
                 SwitchListTile(
                   secondary: const Icon(Icons.apartment),
                   title: const Text('3D buildings'),

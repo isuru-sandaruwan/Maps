@@ -70,4 +70,16 @@ void main() {
       );
     }
   });
+
+  test('natural colours draw forests, beaches and fields', () {
+    List<Object?> ids(MapPalette? palette) => [
+      for (final layer
+          in (jsonDecode(buildMapStyle(night: false, palette: palette))
+                  as Map)['layers']
+              as List)
+        (layer as Map)['id'],
+    ];
+    expect(ids(MapPalette.natural), containsAll(['wood', 'sand', 'farm']));
+    expect(ids(null), isNot(contains('wood')));
+  });
 }

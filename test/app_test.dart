@@ -192,9 +192,36 @@ void main() {
 
     await tester.tap(find.byTooltip('Change this icon'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Motorbike'));
+    // Nothing changes until Done.
+    await tester.tap(find.text('Bikes'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Close'));
+    await tester.pumpAndSettle();
+    expect(shown(), VehicleIcon.arrow);
+
+    await tester.tap(find.byTooltip('Change this icon'));
+    await tester.pumpAndSettle();
+    expect(find.text('The arrow is always blue'), findsOneWidget);
+    await tester.tap(find.text('Bikes'));
+    await tester.pumpAndSettle();
+    expect(find.text('Motorbike'), findsOneWidget);
+    await tester.drag(find.byType(PageView), const Offset(-200, 0));
+    await tester.pumpAndSettle();
+    expect(find.text('Scooter'), findsOneWidget);
+    await tester.tap(find.bySemanticsLabel('Motorbike'));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.byTooltip('Red'));
+    await tester.tap(find.byTooltip('Red'));
+    await tester.pumpAndSettle();
+    expect(find.text('Red'), findsOneWidget);
+    await tester.ensureVisible(find.text('Done'));
+    await tester.tap(find.text('Done'));
     await tester.pumpAndSettle();
     expect(shown(), VehicleIcon.motorbike); // Now in every view.
+    expect(
+      tester.widget<VehicleMarker>(find.byType(VehicleMarker)).color,
+      VehicleColor.red,
+    );
     await tester.tap(find.byTooltip('Switch to 3D'));
     await tester.pumpAndSettle();
     expect(shown(), VehicleIcon.motorbike);

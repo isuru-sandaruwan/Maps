@@ -5,7 +5,8 @@ OpenStreetMap data, with turn-by-turn navigation inside the app.
 
 ## What it does
 
-- Map with day and night looks, nine colour themes, satellite images, a 2D and
+- Map with day and night looks, nine colour themes, natural
+  colours that can be switched off, satellite images, a 2D and
   3D switch, and 3D buildings
 - Search suggestions while typing, only for places in Sri Lanka, and nearby categories such as food and fuel
 - Place details, saved places, Home, Work and recent places, kept on the phone
@@ -15,8 +16,9 @@ OpenStreetMap data, with turn-by-turn navigation inside the app.
   distances to toll gates and rest areas, and a new route right after a missed
   turn. Every two minutes it checks the traffic and offers a faster route if
   there is one. It goes on while the screen is off
-- Three views while navigating: 2D, 3D, and 3D+ with a car, motorbike, bicycle
-  or walker, road markings, bridges, traffic lights and an arrow on the turn
+- Three views while navigating: 2D, 3D, and 3D+ with road markings,
+  bridges, traffic lights and an arrow on the turn
+- Eleven vehicles in eight colours to choose from as the icon on the map
 - Trips with up to nine stops, which can be changed on the way
 
 The app never sends you to another map app. It doesn't show bus times, reviews

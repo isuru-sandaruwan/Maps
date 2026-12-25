@@ -90,8 +90,14 @@ class Library extends ChangeNotifier {
       (tripView == TripView.detailed
           ? VehicleIcon.usualFor(mode)
           : VehicleIcon.arrow);
-  void setVehicleIcon(TravelMode mode, VehicleIcon icon) {
+  VehicleColor vehicleColor(TravelMode mode) =>
+      VehicleColor.values.asNameMap()[_prefs.getString(
+        'icon-color-${mode.name}',
+      )] ??
+      VehicleColor.white;
+  void setVehicle(TravelMode mode, VehicleIcon icon, VehicleColor color) {
     _prefs.setString('icon-${mode.name}', icon.name);
+    _prefs.setString('icon-color-${mode.name}', color.name);
     notifyListeners();
   }
 
@@ -114,6 +120,13 @@ class Library extends ChangeNotifier {
   bool get satellite => _prefs.getBool('satellite') ?? false;
   set satellite(bool on) {
     _prefs.setBool('satellite', on);
+    notifyListeners();
+  }
+
+  /// By day, a map in the colours of nature instead of those of the theme.
+  bool get naturalColors => _prefs.getBool('naturalColors') ?? true;
+  set naturalColors(bool on) {
+    _prefs.setBool('naturalColors', on);
     notifyListeners();
   }
 

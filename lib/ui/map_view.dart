@@ -45,6 +45,7 @@ class MapView extends StatefulWidget {
     this.turnStep,
     this.detailed = false,
     this.vehicleIcon = VehicleIcon.arrow,
+    this.vehicleColor = VehicleColor.white,
     this.onRouteTap,
     this.showCompass = true,
     this.creditBottom = 0,
@@ -85,6 +86,7 @@ class MapView extends StatefulWidget {
 
   /// What stands for the person while the map isn't following them.
   final VehicleIcon vehicleIcon;
+  final VehicleColor vehicleColor;
 
   /// Called with the place in [routes] of a paler route that was tapped.
   final ValueChanged<int>? onRouteTap;
@@ -101,9 +103,6 @@ class MapViewState extends State<MapView> {
   static const _vehicle = 'vehicle', _signs = 'signs';
   static const _turn = 'turn', _turnHead = 'turn-head';
   static const _turnClear = 'turn-clear';
-
-  /// Width and height of the pictures of vehicles.
-  static const _picturePixels = 480;
 
   mb.MapboxMap? _map;
   bool _styleReady = false;
@@ -317,7 +316,8 @@ class MapViewState extends State<MapView> {
     } else if (oldWidget.turnStep != widget.turnStep) {
       unawaited(_updateTurn());
     }
-    if (oldWidget.vehicleIcon != widget.vehicleIcon) {
+    if (oldWidget.vehicleIcon != widget.vehicleIcon ||
+        oldWidget.vehicleColor != widget.vehicleColor) {
       final vehicle = _shownVehicle;
       if (vehicle != null) unawaited(showVehicle(vehicle));
     }
@@ -352,15 +352,8 @@ class MapViewState extends State<MapView> {
       await image(_chevron, await _drawChevron());
       await image(_turnHead, await _drawTurnHead());
       await image(_turnClear, await _draw(54, 54, (_) {}));
+      _vehicleImages = {VehicleIcon.arrow.name};
       await image(VehicleIcon.arrow.name, await _drawVehicle());
-      for (final icon in VehicleIcon.values.where((i) => i.isPicture)) {
-        final picture = await rootBundle.load(icon.picture(fromBehind: false));
-        await map.addImage(
-          icon.name,
-          _picturePixels / icon.flat,
-          mb.StyleImage.bytes(picture.buffer.asUint8List()),
-        );
-      }
       for (final kind in SignKind.values) {
         await image(kind.name, await _drawSign(kind));
       }
@@ -695,6 +688,37 @@ class MapViewState extends State<MapView> {
   ({GeoPoint point, double bearing})? _shownVehicle;
   bool _placingVehicle = false;
 
+  /// Names of the pictures of vehicles that the style has by now.
+  Set<String> _vehicleImages = {};
+
+  /// Gives the style the picture of the chosen vehicle, and tells its name.
+  Future<String> _vehicleImage() async {
+    final icon = widget.vehicleIcon, color = widget.vehicleColor;
+    if (!icon.isPicture) return icon.name;
+    final name = '${icon.name}-${color.name}';
+    if (_vehicleImages.contains(name)) return name;
+    try {
+      final file = await rootBundle.load(
+        icon.picture(VehicleSide.above, color),
+      );
+      final codec = await ui.instantiateImageCodec(file.buffer.asUint8List());
+      final picture = (await codec.getNextFrame()).image;
+      final png = await picture.toByteData(format: ui.ImageByteFormat.png);
+      await _map?.addImage(
+        name,
+        picture.width / icon.size,
+        mb.StyleImage.bytes(png!.buffer.asUint8List()),
+      );
+      picture.dispose();
+      codec.dispose();
+      _vehicleImages.add(name);
+      return name;
+    } on Exception catch (e) {
+      debugPrint('The picture $name was not set: $e');
+      return VehicleIcon.arrow.name;
+    }
+  }
+
   /// Shows the arrow on the map, for while the camera isn't following it.
   Future<void> showVehicle(({GeoPoint point, double bearing})? vehicle) async {
     if (vehicle == null && _shownVehicle == null) return;
@@ -703,6 +727,7 @@ class MapViewState extends State<MapView> {
     _shownVehicle = vehicle;
     if (!_styleReady) return;
     _placingVehicle = true;
+    final image = vehicle == null ? null : await _vehicleImage();
     await _setData(_vehicle, {
       'type': 'FeatureCollection',
       'features': [
@@ -713,10 +738,7 @@ class MapViewState extends State<MapView> {
               'type': 'Point',
               'coordinates': [vehicle.point.longitude, vehicle.point.latitude],
             },
-            'properties': {
-              'bearing': vehicle.bearing,
-              'icon': widget.vehicleIcon.name,
-            },
+            'properties': {'bearing': vehicle.bearing, 'icon': image},
           },
       ],
     });

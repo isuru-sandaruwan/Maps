@@ -8,6 +8,9 @@ class MapPalette {
     required this.land,
     required this.built,
     required this.green,
+    this.wood,
+    this.sand,
+    this.farm,
     required this.water,
     required this.building,
     required this.road,
@@ -24,6 +27,9 @@ class MapPalette {
   final String land, built, green, water, building, road, roadCasing;
   final String mainRoad, mainRoadCasing, rail;
   final String text, minorText, waterText, halo;
+
+  /// Colours of their own for forests, beaches and fields, if any.
+  final String? wood, sand, farm;
 
   MapPalette copyWith({
     String? land,
@@ -69,6 +75,27 @@ class MapPalette {
     minorText: '#525b69',
     waterText: '#2f6897',
     halo: '#eef1f5',
+  );
+
+  /// The colours of nature: green land, sand-coloured houses, blue water.
+  static const natural = MapPalette(
+    land: '#dce3c4',
+    built: '#e5dabf',
+    green: '#a5cf8a',
+    wood: '#86bb74',
+    sand: '#f0dca4',
+    farm: '#d3dda0',
+    water: '#6bb8e6',
+    building: '#dccbb0',
+    road: '#f3eee1',
+    roadCasing: '#b5a586',
+    mainRoad: '#fccb5f',
+    mainRoadCasing: '#cc922a',
+    rail: '#94897a',
+    text: '#2d2a24',
+    minorText: '#544c40',
+    waterText: '#155a8a',
+    halo: '#f8f4e8',
   );
 
   static const night = MapPalette(
@@ -400,6 +427,19 @@ String buildMapStyle({
           filter: isClass(['wood', 'grass', 'wetland']),
           paint: {'fill-color': c.green, 'fill-opacity': 0.7},
         ),
+        for (final (id, classes, color) in [
+          ('wood', ['wood'], c.wood),
+          ('sand', ['sand'], c.sand),
+          ('farm', ['farmland'], c.farm),
+        ])
+          if (color != null)
+            layer(
+              id,
+              'fill',
+              'landcover',
+              filter: isClass(classes),
+              paint: {'fill-color': color, 'fill-opacity': 0.8},
+            ),
         layer(
           'park',
           'fill',
