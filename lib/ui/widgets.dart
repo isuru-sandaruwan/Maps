@@ -2,7 +2,6 @@ import 'package:material_ui/material_ui.dart';
 
 import '../models/category.dart';
 import '../color_theme.dart';
-import '../map_style.dart';
 import '../models/place.dart';
 import '../services/library.dart';
 import 'open_link.dart';
@@ -135,7 +134,7 @@ class ChoiceCard extends StatelessWidget {
   }
 }
 
-/// The colour themes, each as a small picture of its map.
+/// The colour themes, each as its four colours.
 class ThemePicker extends StatelessWidget {
   const ThemePicker({super.key, required this.library});
 
@@ -146,10 +145,10 @@ class ThemePicker extends StatelessWidget {
     padding: const EdgeInsets.symmetric(horizontal: 12),
     child: Column(
       children: [
-        for (var i = 0; i < ColorTheme.values.length; i += 4)
+        for (var i = 0; i < ColorTheme.values.length; i += 3)
           Row(
             children: [
-              for (final theme in ColorTheme.values.skip(i).take(4))
+              for (final theme in ColorTheme.values.skip(i).take(3))
                 Expanded(
                   child: _ThemeSwatch(
                     theme: theme,
@@ -178,8 +177,6 @@ class _ThemeSwatch extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
-    final night = colors.brightness == Brightness.dark;
-    final accent = Color(theme.panels(night: night).accent);
     return Semantics(
       selected: chosen,
       button: true,
@@ -203,8 +200,15 @@ class _ThemeSwatch extends StatelessWidget {
                 ),
                 child: ClipRRect(
                   borderRadius: BorderRadius.circular(12),
-                  child: CustomPaint(
-                    painter: _TinyMap(theme.map(night: night), accent),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      for (final (i, color) in theme.swatch.indexed)
+                        Expanded(
+                          flex: const [8, 5, 4, 3][i],
+                          child: ColoredBox(color: Color(color)),
+                        ),
+                    ],
                   ),
                 ),
               ),
@@ -222,47 +226,6 @@ class _ThemeSwatch extends StatelessWidget {
       ),
     );
   }
-}
-
-/// Land, a park, water, two roads and a dot in the theme's main colour.
-class _TinyMap extends CustomPainter {
-  const _TinyMap(this.map, this.accent);
-
-  final MapPalette map;
-  final Color accent;
-
-  static Color _color(String hex) =>
-      Color(0xFF000000 | int.parse(hex.substring(1), radix: 16));
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final w = size.width, h = size.height;
-    void line(Offset a, Offset b, String color, double width) =>
-        canvas.drawLine(
-          a,
-          b,
-          Paint()
-            ..color = _color(color)
-            ..strokeWidth = width,
-        );
-    canvas
-      ..drawRect(Offset.zero & size, Paint()..color = _color(map.land))
-      ..drawRect(
-        Rect.fromLTWH(0, 0, w * 0.42, h * 0.4),
-        Paint()..color = _color(map.green),
-      )
-      ..drawCircle(Offset(w, h), w * 0.48, Paint()..color = _color(map.water));
-    line(Offset(0, h * 0.72), Offset(w, h * 0.2), map.roadCasing, 8);
-    line(Offset(0, h * 0.72), Offset(w, h * 0.2), map.road, 6);
-    line(Offset(w * 0.3, 0), Offset(w * 0.62, h), map.mainRoadCasing, 7);
-    line(Offset(w * 0.3, 0), Offset(w * 0.62, h), map.mainRoad, 5);
-    canvas
-      ..drawCircle(Offset(w / 2, h / 2), 9, Paint()..color = Colors.white)
-      ..drawCircle(Offset(w / 2, h / 2), 7, Paint()..color = accent);
-  }
-
-  @override
-  bool shouldRepaint(_TinyMap old) => old.map != map || old.accent != accent;
 }
 
 class SectionTitle extends StatelessWidget {

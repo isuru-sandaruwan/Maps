@@ -25,8 +25,15 @@ void main() {
           expect(_contrast(colors.onSurfaceVariant, panel), greaterThan(4.5));
           expect(_contrast(colors.primary, panel), greaterThan(3));
         }
-        // Large bold text on buttons.
-        expect(_contrast(colors.onPrimary, colors.primary), greaterThan(2.9));
+        for (final (ink, fill) in [
+          (colors.onPrimaryContainer, colors.primaryContainer),
+          (colors.onSecondaryContainer, colors.secondaryContainer),
+          (colors.onPrimary, colors.primary),
+        ]) {
+          expect(_contrast(ink, fill), greaterThan(3.1));
+        }
+        // The next turn is read at a glance.
+        expect(_contrast(Colors.white, colors.inverseSurface), greaterThan(7));
 
         final map = theme.map(night: night);
         expect(_contrast(_hex(map.text), _hex(map.land)), greaterThan(7));

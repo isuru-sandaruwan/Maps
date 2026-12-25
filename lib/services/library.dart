@@ -74,7 +74,7 @@ class Library extends ChangeNotifier {
 
   ColorTheme get colorTheme =>
       ColorTheme.values.asNameMap()[_prefs.getString('colorTheme')] ??
-      ColorTheme.blue;
+      ColorTheme.classic;
   set colorTheme(ColorTheme theme) {
     _prefs.setString('colorTheme', theme.name);
     notifyListeners();

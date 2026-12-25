@@ -1018,7 +1018,7 @@ class _HomeScreenState extends State<HomeScreen>
     return NavigationBar(
       height: 64,
       backgroundColor: colors.surface,
-      indicatorColor: colors.primary.withValues(alpha: 0.14),
+      indicatorColor: colors.secondaryContainer,
       selectedIndex: _tab.index,
       onDestinationSelected: (i) => _setTab(_Tab.values[i]),
       destinations: const [
@@ -1047,6 +1047,10 @@ class _HomeScreenState extends State<HomeScreen>
       context: context,
       showDragHandle: true,
       isScrollControlled: true,
+      // Some of the map stays in view, to see the change and to tap it closed.
+      constraints: BoxConstraints(
+        maxHeight: MediaQuery.sizeOf(context).height * 0.85,
+      ),
       builder: (context) => SafeArea(
         child: ListenableBuilder(
           listenable: library,

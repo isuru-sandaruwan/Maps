@@ -172,12 +172,12 @@ class _Action extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
-    final ink = filled ? colors.onPrimary : colors.onSurface;
+    final ink = filled ? colors.onPrimaryContainer : colors.onSurface;
     return Expanded(
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 4),
         child: Material(
-          color: filled ? colors.primary : colors.surfaceContainer,
+          color: filled ? colors.primaryContainer : colors.surfaceContainer,
           borderRadius: BorderRadius.circular(18),
           clipBehavior: Clip.antiAlias,
           child: InkWell(

@@ -5,7 +5,7 @@ OpenStreetMap data, with turn-by-turn navigation inside the app.
 
 ## What it does
 
-- Map with day and night looks, eight colour themes, satellite images, a 2D and
+- Map with day and night looks, nine colour themes, satellite images, a 2D and
   3D switch, and 3D buildings
 - Search suggestions while typing, only for places in Sri Lanka, and nearby categories such as food and fuel
 - Place details, saved places, Home, Work and recent places, kept on the phone

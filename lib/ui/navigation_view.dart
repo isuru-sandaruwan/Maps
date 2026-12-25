@@ -197,8 +197,6 @@ class NavigationView extends StatelessWidget {
   }
 }
 
-const _black = Color(0xFF1B1C20);
-
 class _TurnCard extends StatelessWidget {
   const _TurnCard({required this.session});
 
@@ -212,7 +210,7 @@ class _TurnCard extends StatelessWidget {
     final showLanes =
         step.lanes.length > 1 && distance < 800 && !session.arrived;
     return Material(
-      color: _black,
+      color: Theme.of(context).colorScheme.inverseSurface,
       borderRadius: BorderRadius.circular(22),
       elevation: 6,
       clipBehavior: Clip.antiAlias,
