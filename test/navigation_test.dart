@@ -213,7 +213,7 @@ void main() {
     session.dispose();
   });
 
-  group('every eight minutes', () {
+  group('every two minutes', () {
     TripRoute timed(TripRoute r, double factor) => TripRoute(
       points: r.points,
       steps: [
@@ -249,7 +249,7 @@ void main() {
       fixes.add(at);
       await pumpEventQueue();
       expect(service.asked, isEmpty);
-      now = now.add(const Duration(minutes: 8));
+      now = now.add(const Duration(minutes: 2));
       fixes.add(at);
       await pumpEventQueue();
       expect(service.asked, hasLength(requests));
@@ -302,7 +302,7 @@ void main() {
       );
       addTearDown(session.dispose);
       Future<void> later() async {
-        now = now.add(const Duration(minutes: 8));
+        now = now.add(const Duration(minutes: 2));
         fixes.add(Fix(all[0].points[3], speed: 10));
         await pumpEventQueue();
       }

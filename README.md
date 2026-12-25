@@ -6,13 +6,13 @@ OpenStreetMap data, with turn-by-turn navigation inside the app.
 ## What it does
 
 - Map with day and night looks, a 2D and 3D switch, and 3D buildings
-- Search suggestions while typing, and nearby categories such as food and fuel
+- Search suggestions while typing, only for places in Sri Lanka, and nearby categories such as food and fuel
 - Place details, saved places, Home, Work and recent places, kept on the phone
 - Routes by car, motorbike, bicycle and on foot, with alternatives
 - Live traffic from Mapbox on the map, on routes and in arrival times
 - Navigation with voice, lanes, speed limits, a trip bar coloured by traffic,
   distances to toll gates and rest areas, and a new route right after a missed
-  turn. Every eight minutes it checks the traffic and offers a faster route if
+  turn. Every two minutes it checks the traffic and offers a faster route if
   there is one. It goes on while the screen is off
 - Trips with up to nine stops, which can be changed on the way
 
@@ -48,7 +48,7 @@ the map, Photon for search and Overpass for nearby places. They have fair-use
 limits, so use your own servers before giving the app to many people.
 
 Mapbox draws the map and gives live traffic and routes, under its own terms and
-with a free amount every month. A trip asks for a route about 8 to 15 times an
+with a free amount every month. A trip asks for a route about 30 to 60 times an
 hour while driving, and once or twice for each missed turn.
 
 Map data © OpenStreetMap contributors, under the

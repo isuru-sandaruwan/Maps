@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../models/category.dart';
 import '../models/place.dart';
+import '../models/trip_route.dart';
 import '../services/library.dart';
 import '../services/place_service.dart';
 import 'widgets.dart';
@@ -16,6 +17,7 @@ class SearchScreen extends StatefulWidget {
     required this.places,
     required this.latitude,
     required this.longitude,
+    this.from,
     this.hint = 'Search places and addresses',
     this.placesOnly = false,
   });
@@ -26,6 +28,9 @@ class SearchScreen extends StatefulWidget {
   /// Results near this point come first.
   final double latitude;
   final double longitude;
+
+  /// Where distances are measured from: the phone's location, when known.
+  final GeoPoint? from;
   final String hint;
 
   /// Hides the categories, for choosing one place such as Home.
@@ -168,7 +173,10 @@ class _SearchScreenState extends State<SearchScreen> {
         for (final place in found)
           PlaceTile(
             place: place,
-            distance: place.distanceTo(widget.latitude, widget.longitude),
+            distance: place.distanceTo(
+              widget.from?.latitude ?? widget.latitude,
+              widget.from?.longitude ?? widget.longitude,
+            ),
             onTap: () => _choose(place),
           ),
       ],

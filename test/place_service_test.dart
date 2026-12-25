@@ -3,8 +3,10 @@ import 'dart:convert';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:maps/config.dart';
 import 'package:maps/models/category.dart';
 import 'package:maps/models/place.dart';
+import 'package:maps/services/place_ranking.dart';
 import 'package:maps/services/place_service.dart';
 
 http.Response json(Object body) =>
@@ -31,10 +33,22 @@ void main() {
                 'street': 'Galle Road',
                 'housenumber': '12',
                 'city': 'Colombo',
+                'county': 'Colombo District',
                 'country': 'Sri Lanka',
+                'countrycode': 'LK',
               },
             },
             {'geometry': null, 'properties': <String, dynamic>{}},
+            {
+              'geometry': {
+                'coordinates': [79.9, 9.8],
+              },
+              'properties': {
+                'name': 'Fuel abroad',
+                'country': 'India',
+                'countrycode': 'IN',
+              },
+            },
           ],
         });
       }),
@@ -42,11 +56,109 @@ void main() {
     final found = await service.search(' fuel ', 6.9, 79.8);
     expect(asked.queryParameters, containsPair('q', 'fuel'));
     expect(asked.queryParameters, containsPair('lat', '6.9'));
+    expect(asked.queryParameters, containsPair('bbox', '79.5,5.85,81.95,9.9'));
     expect(found, hasLength(1));
     expect(found.single.name, 'කොළඹ Fuel');
     expect(found.single.kind, 'Fuel station');
-    expect(found.single.address, '12 Galle Road, Colombo, Sri Lanka');
+    expect(found.single.address, '12 Galle Road, Colombo, Colombo District');
     expect(found.single.id, 'N7');
+  });
+
+  test('the search area holds all of Sri Lanka and no land of India', () {
+    const area = Config.searchArea;
+    bool inside(double lat, double lon) =>
+        lat > area.south &&
+        lat < area.north &&
+        lon > area.west &&
+        lon < area.east;
+    for (final (name, lat, lon) in [
+      ('Point Pedro', 9.835, 80.212),
+      ('Dondra Head', 5.918, 80.591),
+      ('Talaimannar', 9.108, 79.730),
+      ('Delft', 9.52, 79.69),
+      ('Pottuvil', 6.87, 81.84),
+    ]) {
+      expect(inside(lat, lon), isTrue, reason: name);
+    }
+    for (final (name, lat, lon) in [
+      ('Dhanushkodi', 9.152, 79.446),
+      ('Rameswaram', 9.288, 79.313),
+      ('Vedaranyam', 10.374, 79.850),
+      ('Point Calimere', 10.287, 79.866),
+    ]) {
+      expect(inside(lat, lon), isFalse, reason: name);
+    }
+  });
+
+  group('suggestions seen from Colombo', () {
+    Place place(
+      String name,
+      String kind,
+      double lat,
+      double lon, [
+      String a = '',
+    ]) => Place(
+      name: name,
+      kind: kind,
+      latitude: lat,
+      longitude: lon,
+      address: a,
+    );
+    List<String> ranked(String typed, List<Place> found) => [
+      for (final p in rankPlaces(found, typed, 6.927, 79.861))
+        '${p.name} ${p.kind}',
+    ];
+
+    test('the town comes before shops and roads named after it', () {
+      final found = [
+        place('Kandy Road', 'Road', 6.96, 79.9),
+        place('New Kandy Bakers', 'Bakery shop', 6.93, 79.86),
+        place('Kandy', 'City', 7.293, 80.635),
+      ];
+      expect(ranked('kandy', found).first, 'Kandy City');
+      expect(ranked('kan', found).first, 'Kandy City');
+      expect(ranked('kandy r', found).first, 'Kandy Road Road');
+    });
+
+    test('the nearest of equal names comes first, without repeats', () {
+      final found = [
+        place('Food City', 'Supermarket', 7.29, 80.63, 'Kandy'),
+        place('Food City', 'Supermarket', 6.93, 79.87, 'Colombo'),
+        place('Food City', 'Supermarket', 6.931, 79.87, 'Colombo'),
+      ];
+      final result = rankPlaces(found, 'food city', 6.927, 79.861);
+      expect(result.map((p) => p.address), ['Colombo', 'Kandy']);
+    });
+
+    test('a typed town picks the shop there', () {
+      final found = [
+        place('Food City Express', 'Supermarket', 6.93, 79.87, 'Colombo'),
+        place('Food City', 'Supermarket', 6.93, 79.87, 'Colombo'),
+        place('Food City', 'Supermarket', 7.29, 80.63, 'Kandy'),
+      ];
+      final result = rankPlaces(found, 'food city kandy', 6.927, 79.861);
+      expect(result.first.address, 'Kandy');
+    });
+
+    test("other spellings keep the order of the server", () {
+      final found = [
+        place('Kollupitiya', 'Suburb', 6.91, 79.85),
+        place('Old Shop', 'Shop', 6.92, 79.86),
+        place('Colpetty Stores', 'Shop', 6.91, 79.85),
+      ];
+      expect(ranked('colpetty', found), [
+        'Colpetty Stores Shop',
+        'Kollupitiya Suburb',
+        'Old Shop Shop',
+      ]);
+      expect(
+        ranked('anuradapura', [
+          place('Anuradhapura', 'City', 8.33, 80.4),
+          place('Anura Stores', 'Shop', 6.92, 79.86),
+        ]).first,
+        'Anuradhapura City',
+      );
+    });
   });
 
   test('nearby lists named places, nearest first', () async {

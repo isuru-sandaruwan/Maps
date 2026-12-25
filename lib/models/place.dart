@@ -49,10 +49,12 @@ class Place {
     final name = text('name') ?? (street.isEmpty ? null : street);
     final parts = <String>{
       if (street.isNotEmpty) street,
+      ?text('locality'),
       ?text('district'),
       ?text('city'),
-      ?text('state'),
-      ?text('country'),
+      // Many villages share a name, so the district (Photon's county) matters.
+      ?text('county') ?? text('state'),
+      if (text('countrycode') != 'LK') ?text('country'),
     }..remove(name);
     return Place(
       name: name ?? (parts.isEmpty ? 'Dropped pin' : parts.first),
@@ -112,6 +114,8 @@ class Place {
       'atm': 'ATM',
       'place_of_worship': 'Place of worship',
       'bus_stop': 'Bus stop',
+      'administrative': 'Area',
+      'aerodrome': 'Airport',
     };
     if (special[value] case final name?) return name;
     if (key == 'highway') return 'Road';

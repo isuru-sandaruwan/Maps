@@ -127,7 +127,7 @@ class NavigationSession extends ChangeNotifier {
 
   /// How often the traffic is checked. Each check is one or two of the
   /// 100,000 requests a month that Mapbox gives for free.
-  static const _refreshEvery = Duration(minutes: 8);
+  static const _refreshEvery = Duration(minutes: 2);
 
   /// A shorter gain, in seconds, is not worth asking about.
   static const _worthwhile = 60.0;

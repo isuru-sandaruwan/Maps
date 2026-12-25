@@ -331,6 +331,7 @@ class _HomeScreenState extends State<HomeScreen>
           places: widget.places,
           latitude: centre.latitude,
           longitude: centre.longitude,
+          from: _me,
           hint: hint ?? 'Search places and addresses',
           placesOnly: placesOnly,
         ),

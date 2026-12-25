@@ -6,6 +6,7 @@ import 'package:http/http.dart' as http;
 import '../config.dart';
 import '../models/category.dart';
 import '../models/place.dart';
+import 'place_ranking.dart';
 
 /// Thrown when a place server can't be reached or refuses the request.
 class PlaceServiceException implements Exception {
@@ -28,20 +29,24 @@ class PlaceService {
       ? <String, String>{}
       : {'User-Agent': Config.userAgent};
 
-  /// Places matching [text], those near the given point first.
+  /// Places in Sri Lanka that match [text], the likeliest first. Of equally
+  /// good matches, those near the given point come first.
   Future<List<Place>> search(String text, double lat, double lon) async {
     final query = text.trim();
     if (query.isEmpty) return const [];
+    const area = Config.searchArea;
     final uri = Uri.parse('${Config.searchUrl}/api/').replace(
       queryParameters: {
         'q': query,
         'lat': '$lat',
         'lon': '$lon',
-        'limit': '15',
+        'limit': '40',
+        'bbox': '${area.west},${area.south},${area.east},${area.north}',
         'lang': 'en',
       },
     );
-    return _photon(uri);
+    final found = await _photon(uri, country: Config.searchCountry);
+    return rankPlaces(found, query, lat, lon).take(15).toList();
   }
 
   /// The address nearest to a point, or null where nothing is mapped.
@@ -85,9 +90,18 @@ class PlaceService {
     return found.isEmpty ? place : place.withDetailsFrom(found.first);
   }
 
-  Future<List<Place>> _photon(Uri uri) async {
+  /// The places in a Photon answer, without those known to be outside
+  /// [country].
+  Future<List<Place>> _photon(Uri uri, {String? country}) async {
     final json = await _send(() => _client.get(uri, headers: _headers));
-    return _objects(json['features']).map(Place.fromPhoton).nonNulls.toList();
+    return _objects(json['features'])
+        .where((feature) {
+          final code = (feature['properties'] as Map?)?['countrycode'];
+          return country == null || code == null || code == country;
+        })
+        .map(Place.fromPhoton)
+        .nonNulls
+        .toList();
   }
 
   Future<List<Place>> _overpass(String query) async {
