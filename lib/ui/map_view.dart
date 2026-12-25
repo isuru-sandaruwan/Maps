@@ -100,6 +100,10 @@ class MapViewState extends State<MapView> {
   static const _chevron = 'chevron', _stops = 'stops';
   static const _vehicle = 'vehicle', _signs = 'signs';
   static const _turn = 'turn', _turnHead = 'turn-head';
+  static const _turnClear = 'turn-clear';
+
+  /// Width and height of the pictures of vehicles.
+  static const _picturePixels = 480;
 
   mb.MapboxMap? _map;
   bool _styleReady = false;
@@ -347,10 +351,15 @@ class MapViewState extends State<MapView> {
       await image(_pin, await _drawPin());
       await image(_chevron, await _drawChevron());
       await image(_turnHead, await _drawTurnHead());
+      await image(_turnClear, await _draw(54, 54, (_) {}));
       await image(VehicleIcon.arrow.name, await _drawVehicle());
       for (final icon in VehicleIcon.values.where((i) => i.isPicture)) {
         final picture = await rootBundle.load(icon.picture(fromBehind: false));
-        await image(icon.name, picture.buffer.asUint8List());
+        await map.addImage(
+          icon.name,
+          _picturePixels / icon.flat,
+          mb.StyleImage.bytes(picture.buffer.asUint8List()),
+        );
       }
       for (final kind in SignKind.values) {
         await image(kind.name, await _drawSign(kind));
@@ -397,6 +406,16 @@ class MapViewState extends State<MapView> {
           ...onTop,
         },
       }, below: 'road-name');
+      // The arrow of the next turn goes over the road names. Empty icons along
+      // it take the place of names that would run into it.
+      await source(_turnClear);
+      await layer({
+        'id': _turnClear,
+        'type': 'symbol',
+        'source': _turnClear,
+        'minzoom': 15,
+        'layout': {'icon-image': _turnClear, 'icon-allow-overlap': true},
+      });
       await source(_turn);
       for (final edge in [true, false]) {
         await layer({
@@ -409,7 +428,7 @@ class MapViewState extends State<MapView> {
             'line-color': edge ? '#15246b' : '#ffffff',
             'line-width': edge ? 17 : 12,
           },
-        }, below: 'road-name');
+        });
       }
       await source(_turnHead);
       await layer({
@@ -424,7 +443,7 @@ class MapViewState extends State<MapView> {
           'icon-pitch-alignment': 'map',
           ...onTop,
         },
-      }, below: 'road-name');
+      });
       await source(_signs);
       await layer({
         'id': _signs,
@@ -575,6 +594,13 @@ class MapViewState extends State<MapView> {
         : route.turnLine(step);
     const look = (color: '#ffffff', edge: '#15246b');
     await _setData(_turn, _lines([(line, look)]));
+    await _setData(_turnClear, {
+      'type': 'FeatureCollection',
+      'features': [
+        if (line.length > 1)
+          for (final p in evenPoints(line, 4)) _spot(p, const {}),
+      ],
+    });
     await _setData(_turnHead, {
       'type': 'FeatureCollection',
       'features': [

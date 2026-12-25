@@ -654,6 +654,7 @@ class _HomeScreenState extends State<HomeScreen>
     final planning = _tab == _Tab.routes && _selected == null;
     final detailed = trip != null && library.tripView == TripView.detailed;
     final icon = library.vehicleIcon(trip?.mode ?? _planner.mode);
+    final iconSize = icon.size(fromBehind: library.tripView != TripView.flat);
     return PopScope(
       canPop:
           _trip == null &&
@@ -726,7 +727,7 @@ class _HomeScreenState extends State<HomeScreen>
                   Positioned(
                     left: 0,
                     right: 0,
-                    top: box.maxHeight * _arrowAt + 50,
+                    top: box.maxHeight * _arrowAt + 38,
                     child: Center(
                       child: switch (trip.road) {
                         final road? when !trip.arrived && trip.offer == null =>
@@ -736,8 +737,8 @@ class _HomeScreenState extends State<HomeScreen>
                     ),
                   ),
                 Positioned(
-                  left: box.maxWidth / 2 - icon.size / 2,
-                  top: box.maxHeight * _arrowAt - icon.size / 2,
+                  left: box.maxWidth / 2 - iconSize / 2,
+                  top: box.maxHeight * _arrowAt - iconSize / 2,
                   child: IgnorePointer(
                     child: VehicleMarker(
                       icon: icon,

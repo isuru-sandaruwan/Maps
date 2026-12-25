@@ -38,6 +38,26 @@ double angleBetween(double a, double b) {
   return d > 180 ? 360 - d : d;
 }
 
+/// Points along [line], from its start to its end, [metres] apart or less.
+List<GeoPoint> evenPoints(List<GeoPoint> line, double metres) => [
+  for (final (i, from) in line.indexed)
+    if (i == line.length - 1)
+      from
+    else ...[
+      for (
+        var n = (metresBetween(from, line[i + 1]) / metres).ceil(), k = 0;
+        k < n;
+        k++
+      )
+        (
+          latitude:
+              from.latitude + (line[i + 1].latitude - from.latitude) * k / n,
+          longitude:
+              from.longitude + (line[i + 1].longitude - from.longitude) * k / n,
+        ),
+    ],
+];
+
 /// How to travel, with Mapbox's name for it. Mapbox has none for motorbikes.
 enum TravelMode {
   driving('driving-traffic', 'Drive'),

@@ -25,7 +25,7 @@ class VehicleMarker extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final size = icon.size * scale;
+    final size = icon.size(fromBehind: fromBehind) * scale;
     return AnimatedSwitcher(
       duration: const Duration(milliseconds: 250),
       child: SizedBox.square(
@@ -100,7 +100,7 @@ class VehiclePicker extends StatelessWidget {
                                 icon: icon,
                                 fromBehind: true,
                                 onRoad: false,
-                                scale: icon.isPicture ? 92 / icon.size : 0.75,
+                                scale: icon.isPicture ? 92 / icon.tilted : 0.75,
                               ),
                             ),
                           ),

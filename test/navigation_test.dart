@@ -241,6 +241,12 @@ void main() {
         lessThan(0.5),
       );
       expect(metresBetween(line.first, corner), lessThan(35.5));
+      final even = evenPoints(line, 4);
+      expect(even.first, line.first);
+      expect(even.last, line.last);
+      for (var j = 1; j < even.length; j++) {
+        expect(metresBetween(even[j - 1], even[j]), lessThan(4.01));
+      }
     }
   });
 
