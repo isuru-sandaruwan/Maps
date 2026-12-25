@@ -221,7 +221,7 @@ class RoutesPage extends StatelessWidget {
               ? 'Times are estimates.'
               : planner.route!.hasTraffic
               ? 'Times include the traffic now.'
-              : 'No live traffic is known for this route.',
+              : 'Mapbox has no live traffic for this route right now.',
           style: TextStyle(fontSize: 13, color: colors.onSurfaceVariant),
         ),
       ),

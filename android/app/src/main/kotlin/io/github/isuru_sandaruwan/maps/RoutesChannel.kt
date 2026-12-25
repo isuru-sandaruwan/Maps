@@ -3,6 +3,7 @@ package io.github.isuru_sandaruwan.maps
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
+import com.mapbox.api.directions.v5.DirectionsCriteria
 import com.mapbox.api.directions.v5.models.Bearing
 import com.mapbox.api.directions.v5.models.RouteOptions
 import com.mapbox.geojson.Point
@@ -55,11 +56,26 @@ class RoutesChannel(private val context: Context, messenger: BinaryMessenger) {
         val clearAhead = call.argument<Double>("clearAhead")
         val heading = call.argument<Double>("heading")
         val exclude = call.argument<List<String>>("exclude")!!
+        val profile = call.argument<String>("profile")!!
         val options = RouteOptions.builder()
-            .applyDefaultNavigationOptions(call.argument<String>("profile")!!)
+            .applyDefaultNavigationOptions(profile)
             .coordinatesList(points.map { Point.fromLngLat(it[0], it[1]) })
             .alternatives(call.argument<Boolean>("alternatives")!!)
             .language("en")
+        // The default asks for traffic only as numbers. Ask for the words too.
+        if (profile == DirectionsCriteria.PROFILE_DRIVING_TRAFFIC) {
+            options.annotationsList(
+                listOf(
+                    DirectionsCriteria.ANNOTATION_CONGESTION,
+                    DirectionsCriteria.ANNOTATION_CONGESTION_NUMERIC,
+                    DirectionsCriteria.ANNOTATION_MAXSPEED,
+                    DirectionsCriteria.ANNOTATION_CLOSURE,
+                    DirectionsCriteria.ANNOTATION_SPEED,
+                    DirectionsCriteria.ANNOTATION_DURATION,
+                    DirectionsCriteria.ANNOTATION_DISTANCE,
+                ),
+            )
+        }
         // Keeps a new route from starting with a U-turn while moving.
         if (heading != null) {
             options.bearingsList(

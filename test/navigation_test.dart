@@ -213,6 +213,37 @@ void main() {
     session.dispose();
   });
 
+  test('reads traffic given as numbers, as words or as both', () {
+    TripRoute read({required bool words, required List<int?> numbers}) {
+      final json = jsonDecode(routeTexts.first) as Map<String, dynamic>;
+      final notes = ((json['legs'] as List).first as Map)['annotation'] as Map;
+      final count = (notes['maxspeed'] as List).length;
+      notes['congestion_numeric'] = [
+        for (var i = 0; i < count; i++) numbers.elementAtOrNull(i),
+      ];
+      if (!words) notes.remove('congestion');
+      return TripRoute.fromMapbox(json);
+    }
+
+    const levels = [0, 39, 40, 60, 80, 100, null];
+    final numbers = read(words: false, numbers: levels);
+    expect(numbers.traffic.take(levels.length), [
+      Traffic.low,
+      Traffic.low,
+      Traffic.moderate,
+      Traffic.heavy,
+      Traffic.severe,
+      Traffic.severe,
+      Traffic.unknown,
+    ]);
+    expect(numbers.hasTraffic, isTrue);
+    expect(read(words: false, numbers: const []).hasTraffic, isFalse);
+    expect(
+      read(words: true, numbers: const []).traffic,
+      colomboRoutes().first.traffic,
+    );
+  });
+
   test('reads traffic lights and railway crossings on the way', () {
     final json = jsonDecode(routeTexts.first) as Map<String, dynamic>;
     final steps = ((json['legs'] as List).first as Map)['steps'] as List;

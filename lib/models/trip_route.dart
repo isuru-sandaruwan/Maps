@@ -358,11 +358,15 @@ class TripRoute {
         }
       }
 
-      perSegment(
-        'congestion',
-        traffic,
-        (c) => Traffic.values.asNameMap()[c] ?? Traffic.unknown,
-      );
+      // Mapbox tells it as a word, as a number up to 100, or both.
+      perSegment('congestion_numeric', traffic, _traffic);
+      if (notes['congestion'] != null) {
+        perSegment(
+          'congestion',
+          traffic,
+          (c) => Traffic.values.asNameMap()[c] ?? Traffic.unknown,
+        );
+      }
       perSegment('maxspeed', limits, _kmh);
     }
     if (index != last) {
@@ -383,6 +387,15 @@ class TripRoute {
       legEnds: legEnds,
     );
   }
+
+  /// The same steps as in Mapbox's own navigation.
+  static Traffic _traffic(Object? congestion) => switch (congestion) {
+    final num c when c >= 80 => Traffic.severe,
+    final num c when c >= 60 => Traffic.heavy,
+    final num c when c >= 40 => Traffic.moderate,
+    num _ => Traffic.low,
+    _ => Traffic.unknown,
+  };
 
   static int? _kmh(Object? limit) => switch (limit) {
     {'speed': final num speed, 'unit': 'mph'} => (speed * 1.609344).round(),
