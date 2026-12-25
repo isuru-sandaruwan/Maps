@@ -7,10 +7,12 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:maps/main.dart';
 import 'package:maps/color_theme.dart';
+import 'package:maps/services/route_tracker.dart';
+import 'package:maps/ui/vehicle_marker.dart';
+import 'package:maps/vehicle_icon.dart';
 import 'package:maps/services/library.dart';
 import 'package:maps/services/place_service.dart';
 import 'package:maps/services/navigation_session.dart';
-import 'package:maps/services/route_tracker.dart';
 import 'package:maps/ui/trip_progress_bar.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -159,6 +161,43 @@ void main() {
     await pick('Map');
     expect(find.textContaining('Maxar'), findsNothing);
     expect(find.byTooltip('End navigation'), findsOneWidget);
+  });
+
+  testWidgets('has three views, and a tap on the icon changes it', (
+    tester,
+  ) async {
+    await open(tester);
+    await tester.tap(find.text('Routes'));
+    await tester.pumpAndSettle();
+    await choose(tester, 'Choose where to go');
+    await tester.ensureVisible(find.text('Start'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Start'));
+    await tester.pumpAndSettle();
+    VehicleIcon shown() =>
+        tester.widget<VehicleMarker>(find.byType(VehicleMarker)).icon;
+
+    // As before: tilted, with the arrow and without the road's name.
+    expect(shown(), VehicleIcon.arrow);
+    expect(find.byType(RoadPill), findsNothing);
+    await tester.tap(find.byTooltip('Switch to 3D+'));
+    await tester.pumpAndSettle();
+    expect(shown(), VehicleIcon.car);
+    fixes.add(Fix(colomboRoutes()[0].pointAt(200), speed: 10));
+    await tester.pumpAndSettle();
+    expect(find.widgetWithText(RoadPill, 'Olcott Mawatha'), findsOneWidget);
+    await tester.tap(find.byTooltip('Switch to 2D'));
+    await tester.pumpAndSettle();
+    expect(shown(), VehicleIcon.arrow);
+
+    await tester.tap(find.byTooltip('Change this icon'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Motorbike'));
+    await tester.pumpAndSettle();
+    expect(shown(), VehicleIcon.motorbike); // Now in every view.
+    await tester.tap(find.byTooltip('Switch to 3D'));
+    await tester.pumpAndSettle();
+    expect(shown(), VehicleIcon.motorbike);
   });
 
   testWidgets('a colour theme changes the panels at once', (tester) async {

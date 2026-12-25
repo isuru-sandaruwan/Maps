@@ -213,6 +213,37 @@ void main() {
     session.dispose();
   });
 
+  test('reads traffic lights and railway crossings on the way', () {
+    final json = jsonDecode(routeTexts.first) as Map<String, dynamic>;
+    final steps = ((json['legs'] as List).first as Map)['steps'] as List;
+    ((steps[2] as Map)['intersections'] as List)
+      ..add({'geometry_index': 30, 'traffic_signal': true})
+      ..add({'geometry_index': 40, 'railway_crossing': true})
+      ..add({'geometry_index': 50, 'traffic_signal': false});
+    final route = TripRoute.fromMapbox(json);
+    expect(route.signs, [
+      (kind: SignKind.trafficLight, at: route.along[30]),
+      (kind: SignKind.railwayCrossing, at: route.along[40]),
+    ]);
+  });
+
+  test('draws a line around the next turn only where there is a turn', () {
+    final route = colomboRoutes().first;
+    for (final (i, step) in route.steps.indexed) {
+      final line = route.turnLine(i);
+      if (step.isDestination || step.turn == Turn.straight) {
+        expect(line, isEmpty);
+        continue;
+      }
+      final corner = route.pointAt(step.start);
+      expect(
+        line.map((p) => metresBetween(p, corner)).reduce(min),
+        lessThan(0.5),
+      );
+      expect(metresBetween(line.first, corner), lessThan(35.5));
+    }
+  });
+
   group('every two minutes', () {
     TripRoute timed(TripRoute r, double factor) => TripRoute(
       points: r.points,

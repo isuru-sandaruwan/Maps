@@ -45,4 +45,29 @@ void main() {
     }
     expect(buildMapStyle(night: false), isNot(contains('satellite')));
   });
+
+  test('only the 3D+ view adds markings, bridges, light and haze', () {
+    for (final night in [true, false]) {
+      final usual = jsonDecode(buildMapStyle(night: night)) as Map;
+      final detailed =
+          jsonDecode(buildMapStyle(night: night, detailed: true)) as Map;
+      List<Object?> ids(Map style) => [
+        for (final l in style['layers'] as List) (l as Map)['id'],
+      ];
+      expect(usual.keys, isNot(anyOf(contains('fog'), contains('light'))));
+      expect(ids(usual).join(' '), isNot(contains('bridge')));
+      expect(detailed.keys, containsAll(['fog', 'light']));
+      final all = ids(detailed);
+      expect(all.toSet(), hasLength(all.length));
+      expect(all, containsAll(ids(usual)));
+      expect(
+        all.indexOf('bridge-road-primary'),
+        greaterThan(all.indexOf('road-motorway')),
+      );
+      expect(
+        all.indexOf('bridge-road-primary'),
+        lessThan(all.indexOf('road-name')),
+      );
+    }
+  });
 }

@@ -197,6 +197,12 @@ class NavigationSession extends ChangeNotifier {
     return route.limits.elementAtOrNull(now.segment);
   }
 
+  /// The road the person is on, or null where it has no name.
+  String? get road {
+    final step = (progress?.step ?? 1) - 1;
+    return step < 0 ? null : route.steps[step].streets.lastOrNull;
+  }
+
   RouteStep get nextStep => route.steps[progress?.step ?? 1];
 
   /// The place that [nextStep] arrives at.

@@ -115,6 +115,9 @@ const poiLayerId = 'poi';
 /// With [satellite], images of the ground take the place of the drawn land and
 /// buildings, and roads are thin and see-through. Otherwise [palette] can give
 /// the map other colours than the usual ones.
+///
+/// [detailed] is for the 3D+ view: it adds road markings, bridges, light from
+/// one side and haze in the distance.
 String buildMapStyle({
   required bool night,
   bool buildings3d = true,
@@ -122,6 +125,7 @@ String buildMapStyle({
   bool showTraffic = false,
   bool satellite = false,
   MapPalette? palette,
+  bool detailed = false,
 }) {
   final c = satellite
       ? MapPalette.satellite
@@ -221,6 +225,79 @@ String buildMapStyle({
         },
       ),
   ];
+  // Close by, two-way roads and the halves of main roads get a line of dashes
+  // along the middle.
+  const twoWay = [
+    '!=',
+    ['get', 'oneway'],
+    1,
+  ];
+  Map<String, Object> dashes(String id, {Object? only}) => layer(
+    id,
+    'line',
+    'transportation',
+    filter: [
+      'all',
+      [
+        '!=',
+        ['get', 'ramp'],
+        1,
+      ],
+      [
+        'any',
+        isClass(['motorway', 'trunk', 'primary']),
+        [
+          'all',
+          isClass(['secondary', 'tertiary', 'minor']),
+          twoWay,
+        ],
+      ],
+      ?only,
+    ],
+    minzoom: 16,
+    paint: {
+      'line-color': night ? '#aeb8c8' : '#8c96a5',
+      'line-width': byZoom([16, 0.6, 19, 2.6]),
+      'line-dasharray': [5, 6],
+      'line-opacity': night ? 0.55 : 0.8,
+    },
+  );
+  // Bridges and flyovers go over the other roads, with a shadow below them.
+  const onBridge = [
+    '==',
+    ['get', 'brunnel'],
+    'bridge',
+  ];
+  List<Map<String, Object>> bridges(List<Map<String, Object>> roads) => [
+    layer(
+      'bridge-shadow',
+      'line',
+      'transportation',
+      filter: [
+        'all',
+        onBridge,
+        isClass(['motorway', 'trunk', 'primary', 'secondary', 'tertiary']),
+      ],
+      minzoom: 14,
+      paint: {
+        'line-color': '#000000',
+        'line-opacity': night ? 0.45 : 0.28,
+        'line-blur': byZoom([14, 1, 19, 10]),
+        'line-width': byZoom([14, 7, 19, 62]),
+        'line-translate': [2, 5],
+      },
+    ),
+    for (final road in roads)
+      {
+        ...road,
+        'id': 'bridge-${road['id']}',
+        'filter': ['all', onBridge, road['filter']!],
+        'minzoom': 14,
+        // Flat ends, so that a bridge meets the road without a bulge.
+        'layout': {'line-cap': 'butt', 'line-join': 'round'},
+      },
+    dashes('bridge-dashes', only: onBridge),
+  ];
   final roads = [
     ...road(
       'road-minor',
@@ -253,6 +330,23 @@ String buildMapStyle({
   return jsonEncode({
     'version': 8,
     'name': '${satellite ? 'Satellite ' : ''}${night ? 'Night' : 'Day'}',
+    // Light from one side, so that the walls of a building differ.
+    if (detailed)
+      'light': {
+        'anchor': 'map',
+        'position': [1.4, 210, 38],
+        'intensity': 0.26,
+      },
+    // Far away, the tilted map fades into the sky.
+    if (detailed)
+      'fog': {
+        'range': [2, 11],
+        'color': satellite && !night ? '#c3d0d9' : c.land,
+        'high-color': night ? '#0e1626' : '#a9c8ea',
+        'space-color': night ? '#080c14' : '#c4dbf2',
+        'horizon-blend': 0.06,
+        'star-intensity': 0,
+      },
     'glyphs': Config.glyphsUrl,
     'sources': {
       'map': {
@@ -356,6 +450,13 @@ String buildMapStyle({
       // Every casing goes under every road, so that junctions look joined.
       ...roads.where((l) => (l['id']! as String).endsWith('-casing')),
       ...roads.where((l) => !(l['id']! as String).endsWith('-casing')),
+      if (detailed && !satellite) ...[
+        dashes('road-dashes'),
+        ...bridges([
+          ...roads.where((l) => (l['id']! as String).endsWith('-casing')),
+          ...roads.where((l) => !(l['id']! as String).endsWith('-casing')),
+        ]),
+      ],
       if (showTraffic) _trafficLayer(night),
       layer(
         'rail',
@@ -389,6 +490,7 @@ String buildMapStyle({
           minzoom: 14,
           paint: {
             'fill-extrusion-color': c.building,
+            if (detailed) 'fill-extrusion-ambient-occlusion-intensity': 0.35,
             'fill-extrusion-height': [
               'coalesce',
               ['get', 'render_height'],
@@ -399,7 +501,7 @@ String buildMapStyle({
               ['get', 'render_min_height'],
               0,
             ],
-            'fill-extrusion-opacity': 0.85,
+            'fill-extrusion-opacity': detailed ? 0.92 : 0.85,
           },
         ),
       label(

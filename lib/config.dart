@@ -26,7 +26,7 @@ abstract final class Config {
     defaultValue: 'https://overpass-api.de/api/interpreter',
   );
 
-  static const userAgent = 'MapsAndroidApp/0.7';
+  static const userAgent = 'MapsAndroidApp/0.8';
 
   /// The box that search stays inside, as west, south, east, north. It holds
   /// all of Sri Lanka and no land of any other country: India's nearest point,

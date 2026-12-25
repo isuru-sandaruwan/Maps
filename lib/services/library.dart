@@ -6,6 +6,9 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../color_theme.dart';
 import '../models/place.dart';
+import '../models/trip_route.dart';
+import '../trip_view.dart';
+import '../vehicle_icon.dart';
 
 /// What the person keeps on this phone: saved places, Home, Work, recent
 /// places and map settings. Nothing here leaves the phone.
@@ -69,6 +72,26 @@ class Library extends ChangeNotifier {
       ThemeMode.system;
   set themeMode(ThemeMode mode) {
     _prefs.setString('theme', mode.name);
+    notifyListeners();
+  }
+
+  TripView get tripView =>
+      TripView.values.asNameMap()[_prefs.getString('tripView')] ??
+      TripView.tilted;
+  set tripView(TripView view) {
+    _prefs.setString('tripView', view.name);
+    notifyListeners();
+  }
+
+  /// What stands for the person during a trip, kept for each way to travel.
+  /// Until they choose, it is the arrow, or in the detailed view a model.
+  VehicleIcon vehicleIcon(TravelMode mode) =>
+      VehicleIcon.values.asNameMap()[_prefs.getString('icon-${mode.name}')] ??
+      (tripView == TripView.detailed
+          ? VehicleIcon.usualFor(mode)
+          : VehicleIcon.arrow);
+  void setVehicleIcon(TravelMode mode, VehicleIcon icon) {
+    _prefs.setString('icon-${mode.name}', icon.name);
     notifyListeners();
   }
 

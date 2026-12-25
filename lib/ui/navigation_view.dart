@@ -4,6 +4,7 @@ import '../models/place.dart';
 import '../models/trip_route.dart';
 import '../services/navigation_session.dart';
 import '../services/trip_planner.dart';
+import '../trip_view.dart';
 import 'theme.dart';
 import 'trip_progress_bar.dart';
 import 'widgets.dart';
@@ -14,10 +15,10 @@ class NavigationView extends StatelessWidget {
     super.key,
     required this.session,
     required this.following,
-    required this.tilted,
+    required this.nextView,
     required this.onFollow,
     required this.onOverview,
-    required this.onTilt,
+    required this.onView,
     this.onLayers,
     this.satellite = false,
     required this.onExit,
@@ -31,10 +32,12 @@ class NavigationView extends StatelessWidget {
 
   /// Whether the map moves along with the phone.
   final bool following;
-  final bool tilted;
+
+  /// The view that the round button switches to.
+  final TripView nextView;
   final VoidCallback onFollow;
   final VoidCallback onOverview;
-  final VoidCallback onTilt;
+  final VoidCallback onView;
   final VoidCallback? onLayers;
   final bool satellite;
   final VoidCallback onExit;
@@ -105,9 +108,9 @@ class NavigationView extends StatelessWidget {
                 ),
                 const SizedBox(height: 10),
                 MapButton(
-                  text: tilted ? '2D' : '3D',
-                  tooltip: tilted ? 'Switch to 2D' : 'Switch to 3D',
-                  onPressed: onTilt,
+                  text: nextView.label,
+                  tooltip: 'Switch to ${nextView.label}',
+                  onPressed: onView,
                 ),
                 const SizedBox(height: 10),
                 MapButton(

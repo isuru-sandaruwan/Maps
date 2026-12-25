@@ -79,6 +79,11 @@ enum StopKind { toll, restArea }
 /// A toll gate or rest area on the way, in metres from the start.
 typedef RouteStop = ({StopKind kind, double at});
 
+enum SignKind { trafficLight, railwayCrossing }
+
+/// A traffic light or railway crossing on the way, in metres from the start.
+typedef RouteSign = ({SignKind kind, double at});
+
 /// One lane of the road before a turn.
 class RouteLane {
   const RouteLane(this.directions, this.use);
@@ -132,6 +137,7 @@ class TripRoute {
     this.traffic = const [],
     this.limits = const [],
     this.stops = const [],
+    this.signs = const [],
     this.hasToll = false,
     this.hasFerry = false,
     List<double>? legEnds,
@@ -153,6 +159,7 @@ class TripRoute {
 
   /// In the order they are passed.
   final List<RouteStop> stops;
+  final List<RouteSign> signs;
   final bool hasToll;
   final bool hasFerry;
 
@@ -180,6 +187,27 @@ class TripRoute {
       latitude: a.latitude + (b.latitude - a.latitude) * t,
       longitude: a.longitude + (b.longitude - a.longitude) * t,
     );
+  }
+
+  /// The part of the line between two distances from the start.
+  List<GeoPoint> part(double from, double to) => [
+    pointAt(from),
+    for (final (i, metres) in along.indexed)
+      if (metres > from && metres < to) points[i],
+    pointAt(to),
+  ];
+
+  /// The part of the line that shows how to turn at [step], or an empty list
+  /// where the way just goes on or ends.
+  List<GeoPoint> turnLine(int step) {
+    final turn = steps[step];
+    if (turn.isDestination || turn.turn == Turn.straight) return const [];
+    final next = steps.elementAtOrNull(step + 1)?.start ?? length;
+    // Around a roundabout, up to the road that leaves it.
+    final end = turn.turn == Turn.roundabout && next - turn.start < 150
+        ? next + 20
+        : turn.start + 30;
+    return part(math.max(0, turn.start - 35), math.min(end, length));
   }
 
   bool get hasTraffic => traffic.any((t) => t != Traffic.unknown);
@@ -215,6 +243,7 @@ class TripRoute {
     final along = _measure(points), last = points.length - 1;
     final steps = <RouteStep>[];
     final stops = <RouteStop>[];
+    final signs = <RouteSign>[];
     final legEnds = <double>[];
     final traffic = List.filled(last, Traffic.unknown);
     final limits = List<int?>.filled(last, null);
@@ -259,6 +288,14 @@ class TripRoute {
               ? StopKind.restArea
               : null;
           final inLeg = (crossing['geometry_index'] as num?)?.toInt();
+          final sign = crossing['traffic_signal'] == true
+              ? SignKind.trafficLight
+              : crossing['railway_crossing'] == true
+              ? SignKind.railwayCrossing
+              : null;
+          if (sign != null && inLeg != null && legStart + inLeg <= last) {
+            signs.add((kind: sign, at: along[legStart + inLeg]));
+          }
           if (kind != null && inLeg != null && legStart + inLeg <= last) {
             stops.add((kind: kind, at: along[legStart + inLeg]));
             hasToll |= kind == StopKind.toll;
@@ -320,6 +357,7 @@ class TripRoute {
       traffic: traffic,
       limits: limits,
       stops: stops..sort((a, b) => a.at.compareTo(b.at)),
+      signs: signs,
       hasToll: hasToll,
       hasFerry: hasFerry,
       legEnds: legEnds,

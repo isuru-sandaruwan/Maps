@@ -4,6 +4,7 @@ import 'dart:math';
 import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart' show rootBundle;
 import 'package:mapbox_maps_flutter/mapbox_maps_flutter.dart' as mb;
 import 'package:material_ui/material_ui.dart';
 
@@ -11,6 +12,7 @@ import '../config.dart';
 import '../map_style.dart';
 import '../models/place.dart';
 import '../models/trip_route.dart';
+import '../vehicle_icon.dart';
 import 'theme.dart';
 
 /// The camera behind the vehicle. Leaving out [top] logical pixels moves the
@@ -40,6 +42,9 @@ class MapView extends StatefulWidget {
     this.routes = const [],
     this.selectedRoute = 0,
     this.stops = const [],
+    this.turnStep,
+    this.detailed = false,
+    this.vehicleIcon = VehicleIcon.arrow,
     this.onRouteTap,
     this.showCompass = true,
     this.creditBottom = 0,
@@ -71,6 +76,16 @@ class MapView extends StatefulWidget {
   /// Places on the way, drawn with their number.
   final List<Place> stops;
 
+  /// The 3D+ view: a wider route, traffic lights on it and an arrow on the
+  /// next turn. It comes with a style of its own.
+  final bool detailed;
+
+  /// The step of the selected route whose turn gets a white arrow.
+  final int? turnStep;
+
+  /// What stands for the person while the map isn't following them.
+  final VehicleIcon vehicleIcon;
+
   /// Called with the place in [routes] of a paler route that was tapped.
   final ValueChanged<int>? onRouteTap;
 
@@ -83,7 +98,8 @@ class MapViewState extends State<MapView> {
   static const _otherRoutes = 'route-others', _route = 'route';
   static const _passed = 'route-passed', _passedEnd = 'route-passed-end';
   static const _chevron = 'chevron', _stops = 'stops';
-  static const _vehicle = 'vehicle';
+  static const _vehicle = 'vehicle', _signs = 'signs';
+  static const _turn = 'turn', _turnHead = 'turn-head';
 
   mb.MapboxMap? _map;
   bool _styleReady = false;
@@ -156,8 +172,8 @@ class MapViewState extends State<MapView> {
     );
   }
 
-  Future<void> setTilted(bool tilted) async {
-    await _map?.easeTo(mb.CameraOptions(pitch: tilted ? 55 : 0), _over(300));
+  Future<void> setPitch(double pitch) async {
+    await _map?.easeTo(mb.CameraOptions(pitch: pitch), _over(300));
   }
 
   /// Zooms so that all [places] fit in the part of the map above the panel.
@@ -294,6 +310,12 @@ class MapViewState extends State<MapView> {
     if (!identical(oldWidget.routes, widget.routes) ||
         oldWidget.selectedRoute != widget.selectedRoute) {
       unawaited(_updateRoutes());
+    } else if (oldWidget.turnStep != widget.turnStep) {
+      unawaited(_updateTurn());
+    }
+    if (oldWidget.vehicleIcon != widget.vehicleIcon) {
+      final vehicle = _shownVehicle;
+      if (vehicle != null) unawaited(showVehicle(vehicle));
     }
     if (!listEquals(
       [for (final p in oldWidget.stops) p.id],
@@ -324,7 +346,15 @@ class MapViewState extends State<MapView> {
     try {
       await image(_pin, await _drawPin());
       await image(_chevron, await _drawChevron());
-      await image(_vehicle, await _drawVehicle());
+      await image(_turnHead, await _drawTurnHead());
+      await image(VehicleIcon.arrow.name, await _drawVehicle());
+      for (final icon in VehicleIcon.values.where((i) => i.isPicture)) {
+        final picture = await rootBundle.load(icon.picture(fromBehind: false));
+        await image(icon.name, picture.buffer.asUint8List());
+      }
+      for (final kind in SignKind.values) {
+        await image(kind.name, await _drawSign(kind));
+      }
       // Routes go below the road names, which then stay readable.
       for (final (id, width) in [
         (_otherRoutes, 7.0),
@@ -341,7 +371,16 @@ class MapViewState extends State<MapView> {
             'layout': {'line-cap': 'round', 'line-join': 'round'},
             'paint': {
               'line-color': ['get', edge ? 'edge' : 'color'],
-              'line-width': edge ? width + 3 : width,
+              // Close by, the route covers most of a lane.
+              'line-width': !widget.detailed
+                  ? edge
+                        ? width + 3
+                        : width
+                  : [
+                      'interpolate', ['linear'], ['zoom'], //
+                      15, edge ? width + 3 : width,
+                      18, edge ? width * 1.6 + 4 : width * 1.6,
+                    ],
             },
           }, below: 'road-name');
         }
@@ -358,13 +397,56 @@ class MapViewState extends State<MapView> {
           ...onTop,
         },
       }, below: 'road-name');
+      await source(_turn);
+      for (final edge in [true, false]) {
+        await layer({
+          'id': edge ? '$_turn-edge' : _turn,
+          'type': 'line',
+          'source': _turn,
+          'minzoom': 15,
+          'layout': {'line-cap': 'butt', 'line-join': 'round'},
+          'paint': {
+            'line-color': edge ? '#15246b' : '#ffffff',
+            'line-width': edge ? 17 : 12,
+          },
+        }, below: 'road-name');
+      }
+      await source(_turnHead);
+      await layer({
+        'id': _turnHead,
+        'type': 'symbol',
+        'source': _turnHead,
+        'minzoom': 15,
+        'layout': {
+          'icon-image': _turnHead,
+          'icon-rotate': ['get', 'bearing'],
+          'icon-rotation-alignment': 'map',
+          'icon-pitch-alignment': 'map',
+          ...onTop,
+        },
+      }, below: 'road-name');
+      await source(_signs);
+      await layer({
+        'id': _signs,
+        'type': 'symbol',
+        'source': _signs,
+        'minzoom': 14.5,
+        'layout': {
+          'icon-image': ['get', 'icon'],
+          'icon-anchor': 'bottom',
+          'icon-size': [
+            'interpolate', ['linear'], ['zoom'], 14.5, 0.55, 17, 1, //
+          ],
+          ...onTop,
+        },
+      });
       await source(_vehicle);
       await layer({
         'id': _vehicle,
         'type': 'symbol',
         'source': _vehicle,
         'layout': {
-          'icon-image': _vehicle,
+          'icon-image': ['get', 'icon'],
           'icon-rotate': ['get', 'bearing'],
           'icon-rotation-alignment': 'map',
           'icon-pitch-alignment': 'map',
@@ -473,7 +555,48 @@ class MapViewState extends State<MapView> {
     await _setData(_passed, _lines(const []));
     await _setData(_passedEnd, _lines(const []));
     _drawingRoutes--;
+    await _setData(_signs, {
+      'type': 'FeatureCollection',
+      'features': [
+        if (chosen != null && widget.detailed)
+          for (final sign in chosen.signs)
+            _spot(chosen.pointAt(sign.at), {'icon': sign.kind.name}),
+      ],
+    });
+    await _updateTurn();
   }
+
+  /// A white arrow along the selected route, around its next turn.
+  Future<void> _updateTurn() async {
+    final route = widget.routes.elementAtOrNull(widget.selectedRoute);
+    final step = widget.turnStep;
+    final line = route == null || step == null || !widget.detailed
+        ? const <GeoPoint>[]
+        : route.turnLine(step);
+    const look = (color: '#ffffff', edge: '#15246b');
+    await _setData(_turn, _lines([(line, look)]));
+    await _setData(_turnHead, {
+      'type': 'FeatureCollection',
+      'features': [
+        if (line.length > 1)
+          _spot(line.last, {
+            'bearing': bearingBetween(line[line.length - 2], line.last),
+          }),
+      ],
+    });
+  }
+
+  static Map<String, dynamic> _spot(
+    GeoPoint at,
+    Map<String, dynamic> properties,
+  ) => {
+    'type': 'Feature',
+    'geometry': {
+      'type': 'Point',
+      'coordinates': [at.longitude, at.latitude],
+    },
+    'properties': properties,
+  };
 
   // How many points of the route the long grey line covers. A short one from
   // there to the vehicle changes all the time, which is much less to draw.
@@ -564,7 +687,10 @@ class MapViewState extends State<MapView> {
               'type': 'Point',
               'coordinates': [vehicle.point.longitude, vehicle.point.latitude],
             },
-            'properties': {'bearing': vehicle.bearing},
+            'properties': {
+              'bearing': vehicle.bearing,
+              'icon': widget.vehicleIcon.name,
+            },
           },
       ],
     });
@@ -753,6 +879,34 @@ class MapViewState extends State<MapView> {
     );
   });
 
+  /// The head of the arrow that shows the next turn, pointing up. Its foot is
+  /// in the middle, where the line ends.
+  static Future<Uint8List> _drawTurnHead() => _draw(150, 150, (canvas) {
+    final head = Path()
+      ..moveTo(75, 10)
+      ..lineTo(135, 80)
+      ..lineTo(15, 80)
+      ..close();
+    canvas
+      ..drawPath(
+        head,
+        Paint()
+          ..color = const Color(0xFF15246B)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 15
+          ..strokeJoin = StrokeJoin.round,
+      )
+      ..drawPath(head, Paint()..color = Colors.white)
+      // Joins the head and the line without an edge between them.
+      ..drawRect(
+        const Rect.fromLTWH(57, 70, 36, 24),
+        Paint()..color = Colors.white,
+      );
+  });
+
+  static Future<Uint8List> _drawSign(SignKind kind) =>
+      _draw(96, 144, (canvas) => paintSign(canvas, kind));
+
   static Future<Uint8List> _drawVehicle() =>
       _draw(180, 180, (canvas) => paintVehicle(canvas, const Size(180, 180)));
 
@@ -817,6 +971,42 @@ class MapViewState extends State<MapView> {
   );
 }
 
+/// A traffic light or a railway crossing, 96 wide and 144 high.
+void paintSign(Canvas canvas, SignKind kind) {
+  final white = Paint()..color = Colors.white;
+  final black = Paint()..color = const Color(0xFF22252B);
+  switch (kind) {
+    case SignKind.trafficLight:
+      canvas
+        ..drawRRect(
+          RRect.fromLTRBR(20, 6, 76, 138, const Radius.circular(28)),
+          white,
+        )
+        ..drawRRect(
+          RRect.fromLTRBR(27, 13, 69, 131, const Radius.circular(21)),
+          black,
+        );
+      for (final (i, color) in const [
+        Color(0xFFF2453A),
+        Color(0xFFF9C22E),
+        Color(0xFF26B765),
+      ].indexed) {
+        canvas.drawCircle(Offset(48, 36 + i * 36), 14, Paint()..color = color);
+      }
+    case SignKind.railwayCrossing:
+      canvas
+        ..drawCircle(const Offset(48, 90), 44, white)
+        ..drawCircle(const Offset(48, 90), 37, black);
+      final cross = Paint()
+        ..color = const Color(0xFFF9C22E)
+        ..strokeWidth = 11
+        ..strokeCap = StrokeCap.round;
+      canvas
+        ..drawLine(const Offset(28, 70), const Offset(68, 110), cross)
+        ..drawLine(const Offset(68, 70), const Offset(28, 110), cross);
+  }
+}
+
 /// A blue arrow in a pale circle, pointing up.
 void paintVehicle(Canvas canvas, Size size) {
   final r = size.width / 2, centre = Offset(r, r);
@@ -830,26 +1020,4 @@ void paintVehicle(Canvas canvas, Size size) {
     ..lineTo(r * 0.55, r * 1.45)
     ..close();
   canvas.drawPath(arrow, Paint()..color = accentBlue);
-}
-
-/// The same arrow as a widget, for the middle of a map that follows it.
-class VehicleArrow extends StatelessWidget {
-  const VehicleArrow({super.key});
-
-  static const size = 60.0;
-
-  @override
-  Widget build(BuildContext context) => const IgnorePointer(
-    child: CustomPaint(size: Size.square(size), painter: _VehiclePainter()),
-  );
-}
-
-class _VehiclePainter extends CustomPainter {
-  const _VehiclePainter();
-
-  @override
-  void paint(Canvas canvas, Size size) => paintVehicle(canvas, size);
-
-  @override
-  bool shouldRepaint(_VehiclePainter oldDelegate) => false;
 }

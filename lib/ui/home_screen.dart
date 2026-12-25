@@ -18,6 +18,7 @@ import '../services/place_service.dart';
 import '../services/route_service.dart';
 import '../services/route_tracker.dart';
 import '../services/trip_planner.dart';
+import '../trip_view.dart';
 import 'map_view.dart';
 import 'me_page.dart';
 import 'navigation_view.dart';
@@ -25,6 +26,7 @@ import 'place_details.dart';
 import 'routes_page.dart';
 import 'search_screen.dart';
 import 'theme.dart';
+import 'vehicle_marker.dart';
 import 'widgets.dart';
 
 enum _Tab { explore, routes, me }
@@ -81,7 +83,6 @@ class _HomeScreenState extends State<HomeScreen>
   List<TripRoute> _shownRoutes = const [];
   NavigationSession? _trip;
   bool _following = true;
-  bool _tripTilted = true;
 
   /// The whole route is on the screen, flat, until the map moves on.
   bool _overview = false;
@@ -430,6 +431,12 @@ class _HomeScreenState extends State<HomeScreen>
     setState(() {});
   }
 
+  static double _pitch(TripView view) => switch (view) {
+    TripView.flat => 0,
+    TripView.tilted => 55,
+    TripView.detailed => 60,
+  };
+
   /// How the map should look now, seen from behind the vehicle.
   VehicleView? _viewAim(DateTime now) {
     final trip = _trip;
@@ -440,14 +447,17 @@ class _HomeScreenState extends State<HomeScreen>
         (point: points[0], bearing: bearingBetween(points[0], points[1]));
     final toStep = progress?.toStep ?? double.infinity;
     // Further away when driving fast, and close to a turn.
-    final zoom = !trip.mode.isMotor || toStep < 150
-        ? 17.5
-        : 17 - 1.5 * ((trip.speed - 8) / 17).clamp(0.0, 1.0);
+    final slow = !trip.mode.isMotor || toStep < 150;
+    final fast = ((trip.speed - 8) / 17).clamp(0.0, 1.0);
+    final view = widget.library.tripView;
+    final zoom = view == TripView.detailed
+        ? (slow ? 18.2 : 17.8 - 1.6 * fast)
+        : (slow ? 17.5 : 17 - 1.5 * fast);
     return (
       point: vehicle.point,
       bearing: vehicle.bearing,
       zoom: zoom,
-      pitch: _tripTilted ? 55 : 0,
+      pitch: _pitch(view),
       // The arrow stands low on the screen, to show more of the road ahead.
       top: MediaQuery.sizeOf(context).height * (2 * _arrowAt - 1),
     );
@@ -524,6 +534,27 @@ class _HomeScreenState extends State<HomeScreen>
         Navigator.pop(context);
         _tellChange(trip, await trip.removeStop(place));
       },
+    ),
+  );
+
+  void _chooseIcon(NavigationSession trip) => showModalBottomSheet<void>(
+    context: context,
+    showDragHandle: true,
+    builder: (context) => SafeArea(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const SectionTitle('Your icon on the map'),
+          VehiclePicker(
+            chosen: widget.library.vehicleIcon(trip.mode),
+            onPick: (icon) {
+              widget.library.setVehicleIcon(trip.mode, icon);
+              Navigator.pop(context);
+            },
+          ),
+        ],
+      ),
     ),
   );
 
@@ -621,6 +652,8 @@ class _HomeScreenState extends State<HomeScreen>
     final library = widget.library;
     final trip = _trip;
     final planning = _tab == _Tab.routes && _selected == null;
+    final detailed = trip != null && library.tripView == TripView.detailed;
+    final icon = library.vehicleIcon(trip?.mode ?? _planner.mode);
     return PopScope(
       canPop:
           _trip == null &&
@@ -640,7 +673,7 @@ class _HomeScreenState extends State<HomeScreen>
                 child: widget.showMap
                     ? MapView(
                         key: _map,
-                        style: _style(night),
+                        style: _style(night, detailed),
                         showPlaces: library.showPlaces,
                         showLocation: _showLocation && trip == null,
                         results: trip == null && !planning
@@ -664,6 +697,11 @@ class _HomeScreenState extends State<HomeScreen>
                             : planning
                             ? _planner.select
                             : null,
+                        turnStep: trip == null || trip.arrived
+                            ? null
+                            : trip.progress?.step ?? 1,
+                        vehicleIcon: icon,
+                        detailed: detailed,
                         showCompass: trip == null,
                         creditBottom: trip == null
                             ? _middle * box.maxHeight + 36
@@ -683,28 +721,47 @@ class _HomeScreenState extends State<HomeScreen>
                       )
                     : const SizedBox(),
               ),
-              if (trip != null && _following && widget.showMap)
+              if (trip != null && _following) ...[
+                if (detailed)
+                  Positioned(
+                    left: 0,
+                    right: 0,
+                    top: box.maxHeight * _arrowAt + 50,
+                    child: Center(
+                      child: switch (trip.road) {
+                        final road? when !trip.arrived && trip.offer == null =>
+                          RoadPill(road),
+                        _ => const SizedBox(),
+                      },
+                    ),
+                  ),
                 Positioned(
-                  left: box.maxWidth / 2 - VehicleArrow.size / 2,
-                  top: box.maxHeight * _arrowAt - VehicleArrow.size / 2,
-                  child: const VehicleArrow(),
+                  left: box.maxWidth / 2 - icon.size / 2,
+                  top: box.maxHeight * _arrowAt - icon.size / 2,
+                  child: IgnorePointer(
+                    child: VehicleMarker(
+                      icon: icon,
+                      fromBehind: library.tripView != TripView.flat,
+                    ),
+                  ),
                 ),
-              if (trip != null)
+              ],
+              if (trip != null) ...[
                 Positioned.fill(
                   child: NavigationView(
                     session: trip,
                     following: _following,
-                    tilted: _tripTilted && !_overview,
+                    nextView: _overview
+                        ? library.tripView
+                        : library.tripView.next,
                     onFollow: () => _setFollowing(true),
                     onOverview: _showWholeRoute,
-                    onTilt: () {
-                      setState(() {
-                        _tripTilted = _overview || !_tripTilted;
-                        _overview = false;
-                      });
+                    onView: () {
+                      if (!_overview) library.tripView = library.tripView.next;
+                      setState(() => _overview = false);
                       // While following, the next pictures tilt the map.
                       if (!_following) {
-                        _map.currentState?.setTilted(_tripTilted);
+                        _map.currentState?.setPitch(_pitch(library.tripView));
                       }
                     },
                     onLayers: _showLayers,
@@ -712,8 +769,23 @@ class _HomeScreenState extends State<HomeScreen>
                     onExit: _endTrip,
                     onStops: () => _showStops(trip),
                   ),
-                )
-              else ...[
+                ),
+                // Above the rest, but smaller than the picture with its glow.
+                if (_following)
+                  Positioned(
+                    left: box.maxWidth / 2 - 42,
+                    top: box.maxHeight * _arrowAt - 50,
+                    width: 84,
+                    height: 92,
+                    child: Tooltip(
+                      message: 'Change this icon',
+                      child: GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onTap: () => _chooseIcon(trip),
+                      ),
+                    ),
+                  ),
+              ] else ...[
                 Positioned(
                   top: MediaQuery.paddingOf(context).top + 12,
                   right: 14,
@@ -762,8 +834,8 @@ class _HomeScreenState extends State<HomeScreen>
   }
 
   // Making the style takes a moment, and it hardly ever changes.
-  final _styles = <(bool, bool, bool, bool, bool, ColorTheme), String>{};
-  String _style(bool night) {
+  final _styles = <(bool, bool, bool, bool, bool, ColorTheme, bool), String>{};
+  String _style(bool night, bool detailed) {
     final library = widget.library;
     final look = (
       night,
@@ -772,6 +844,7 @@ class _HomeScreenState extends State<HomeScreen>
       library.showTraffic,
       library.satellite,
       library.colorTheme,
+      detailed,
     );
     return _styles[look] ??= buildMapStyle(
       night: night,
@@ -780,6 +853,7 @@ class _HomeScreenState extends State<HomeScreen>
       showTraffic: look.$4,
       satellite: look.$5,
       palette: look.$6.map(night: night),
+      detailed: detailed,
     );
   }
 
@@ -818,7 +892,7 @@ class _HomeScreenState extends State<HomeScreen>
               tooltip: _tilted ? 'Switch to 2D' : 'Switch to 3D',
               onPressed: () {
                 setState(() => _tilted = !_tilted);
-                _map.currentState?.setTilted(_tilted);
+                _map.currentState?.setPitch(_tilted ? 55 : 0);
               },
             ),
             const SizedBox(height: 10),
@@ -1081,6 +1155,19 @@ class _HomeScreenState extends State<HomeScreen>
                         ),
                       ),
                     ],
+                  ),
+                ),
+                const SectionTitle('Navigation view'),
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  child: SegmentedButton<TripView>(
+                    showSelectedIcon: false,
+                    segments: [
+                      for (final view in TripView.values)
+                        ButtonSegment(value: view, label: Text(view.label)),
+                    ],
+                    selected: {library.tripView},
+                    onSelectionChanged: (s) => library.tripView = s.first,
                   ),
                 ),
                 const SectionTitle('Colours'),

@@ -15,6 +15,8 @@ OpenStreetMap data, with turn-by-turn navigation inside the app.
   distances to toll gates and rest areas, and a new route right after a missed
   turn. Every two minutes it checks the traffic and offers a faster route if
   there is one. It goes on while the screen is off
+- Three views while navigating: 2D, 3D, and 3D+ with a car, motorbike, bicycle
+  or walker, road markings, bridges, traffic lights and an arrow on the turn
 - Trips with up to nine stops, which can be changed on the way
 
 The app never sends you to another map app. It doesn't show bus times, reviews
