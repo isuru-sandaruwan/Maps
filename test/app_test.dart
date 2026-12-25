@@ -6,6 +6,7 @@ import 'package:geolocator/geolocator.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:maps/main.dart';
+import 'package:maps/color_theme.dart';
 import 'package:maps/services/library.dart';
 import 'package:maps/services/place_service.dart';
 import 'package:maps/services/navigation_session.dart';
@@ -85,6 +86,18 @@ void main() {
     await tester.pumpAndSettle();
   }
 
+  Future<void> choose(WidgetTester tester, String from) async {
+    await tester.ensureVisible(find.text(from));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(from));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), 'fort');
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Fort Cafe').last);
+    await tester.pumpAndSettle();
+  }
+
   testWidgets('search, open a place, save it and find it under Me', (
     tester,
   ) async {
@@ -118,6 +131,53 @@ void main() {
     expect(find.text('Where to?'), findsOneWidget);
   });
 
+  testWidgets('switches to satellite images, also during a trip', (
+    tester,
+  ) async {
+    await open(tester);
+    Future<void> pick(String type) async {
+      await tester.tap(find.byTooltip('Map layers'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(type));
+      await tester.pumpAndSettle();
+      await tester.tapAt(const Offset(20, 20)); // Closes the sheet.
+      await tester.pumpAndSettle();
+    }
+
+    expect(find.textContaining('Maxar'), findsNothing);
+    await pick('Satellite');
+    expect(find.textContaining('Maxar'), findsOneWidget);
+
+    await tester.tap(find.text('Routes'));
+    await tester.pumpAndSettle();
+    await choose(tester, 'Choose where to go');
+    await tester.ensureVisible(find.text('Start'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Start'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Maxar'), findsOneWidget);
+    await pick('Map');
+    expect(find.textContaining('Maxar'), findsNothing);
+    expect(find.byTooltip('End navigation'), findsOneWidget);
+  });
+
+  testWidgets('a colour theme changes the panels at once', (tester) async {
+    await open(tester);
+    Color primary() =>
+        Theme.of(tester.element(find.text('Where to?'))).colorScheme.primary;
+    final before = primary();
+    await tester.tap(find.byTooltip('Map layers'));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Sunset'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Sunset'));
+    await tester.pumpAndSettle();
+    await tester.tapAt(const Offset(20, 20));
+    await tester.pumpAndSettle();
+    expect(primary(), isNot(before));
+    expect(primary(), Color(ColorTheme.sunset.day.accent));
+  });
+
   testWidgets('a busy server shows a message and a retry', (tester) async {
     await open(tester, status: 504);
     await tester.tap(find.text('Fuel'));
@@ -125,18 +185,6 @@ void main() {
     expect(find.textContaining('busy'), findsOneWidget);
     expect(find.text('Try again'), findsOneWidget);
   });
-
-  Future<void> choose(WidgetTester tester, String from) async {
-    await tester.ensureVisible(find.text(from));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text(from));
-    await tester.pumpAndSettle();
-    await tester.enterText(find.byType(TextField), 'fort');
-    await tester.pump(const Duration(milliseconds: 400));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Fort Cafe').last);
-    await tester.pumpAndSettle();
-  }
 
   testWidgets('a trip gets the fast positions, and the map the slow ones', (
     tester,

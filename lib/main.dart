@@ -63,8 +63,8 @@ class MapsApp extends StatelessWidget {
     builder: (context, _) => MaterialApp(
       title: 'Maps',
       debugShowCheckedModeBanner: false,
-      theme: buildTheme(Brightness.light),
-      darkTheme: buildTheme(Brightness.dark),
+      theme: buildTheme(Brightness.light, library.colorTheme),
+      darkTheme: buildTheme(Brightness.dark, library.colorTheme),
       themeMode: library.themeMode,
       home: library.mapboxKey.isEmpty
           ? MapboxKeyPage(library: library)

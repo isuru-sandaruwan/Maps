@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:maps/color_theme.dart';
 import 'package:maps/models/place.dart';
 import 'package:maps/services/library.dart';
 import 'package:material_ui/material_ui.dart' show ThemeMode;
@@ -21,13 +22,17 @@ void main() {
       ..toggleSaved(place(2))
       ..toggleSaved(place(1))
       ..setHome(place(3))
-      ..themeMode = ThemeMode.dark;
+      ..themeMode = ThemeMode.dark
+      ..colorTheme = ColorTheme.sunset
+      ..satellite = true;
 
     final reopened = Library(prefs);
     expect(reopened.saved.map((p) => p.name), ['Place 2']);
     expect(reopened.home?.name, 'Place 3');
     expect(reopened.work, isNull);
     expect(reopened.themeMode, ThemeMode.dark);
+    expect(reopened.colorTheme, ColorTheme.sunset);
+    expect(reopened.satellite, isTrue);
   });
 
   test('recent places are newest first, once each, and limited', () async {

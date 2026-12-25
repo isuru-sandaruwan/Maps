@@ -6,6 +6,7 @@ import 'package:geolocator/geolocator.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 
+import '../color_theme.dart';
 import '../config.dart';
 import '../map_style.dart';
 import '../models/category.dart';
@@ -706,6 +707,8 @@ class _HomeScreenState extends State<HomeScreen>
                         _map.currentState?.setTilted(_tripTilted);
                       }
                     },
+                    onLayers: _showLayers,
+                    satellite: library.satellite,
                     onExit: _endTrip,
                     onStops: () => _showStops(trip),
                   ),
@@ -759,7 +762,7 @@ class _HomeScreenState extends State<HomeScreen>
   }
 
   // Making the style takes a moment, and it hardly ever changes.
-  final _styles = <(bool, bool, bool, bool), String>{};
+  final _styles = <(bool, bool, bool, bool, bool, ColorTheme), String>{};
   String _style(bool night) {
     final library = widget.library;
     final look = (
@@ -767,12 +770,16 @@ class _HomeScreenState extends State<HomeScreen>
       library.buildings3d,
       library.showPlaces,
       library.showTraffic,
+      library.satellite,
+      library.colorTheme,
     );
     return _styles[look] ??= buildMapStyle(
       night: night,
       buildings3d: look.$2,
       showPlaces: look.$3,
       showTraffic: look.$4,
+      satellite: look.$5,
+      palette: look.$6.map(night: night),
     );
   }
 
@@ -797,8 +804,11 @@ class _HomeScreenState extends State<HomeScreen>
     child: Row(
       crossAxisAlignment: CrossAxisAlignment.end,
       children: [
-        const Expanded(
-          child: Align(alignment: Alignment.bottomLeft, child: MapCredit()),
+        Expanded(
+          child: Align(
+            alignment: Alignment.bottomLeft,
+            child: MapCredit(satellite: widget.library.satellite),
+          ),
         ),
         const SizedBox(width: 12),
         Column(
@@ -1036,40 +1046,75 @@ class _HomeScreenState extends State<HomeScreen>
     showModalBottomSheet<void>(
       context: context,
       showDragHandle: true,
+      isScrollControlled: true,
       builder: (context) => SafeArea(
         child: ListenableBuilder(
           listenable: library,
-          builder: (context, _) => Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const SectionTitle('Map layers'),
-              SwitchListTile(
-                secondary: const Icon(Icons.apartment),
-                title: const Text('3D buildings'),
-                value: library.buildings3d,
-                onChanged: (on) => library.buildings3d = on,
-              ),
-              SwitchListTile(
-                secondary: const Icon(Icons.traffic),
-                title: const Text('Live traffic'),
-                value: library.showTraffic,
-                onChanged: (on) => library.showTraffic = on,
-              ),
-              SwitchListTile(
-                secondary: const Icon(Icons.storefront),
-                title: const Text('Places on the map'),
-                value: library.showPlaces,
-                onChanged: (on) => library.showPlaces = on,
-              ),
-              SwitchListTile(
-                secondary: const Icon(Icons.dark_mode_outlined),
-                title: const Text('Night map'),
-                value: Theme.of(context).brightness == Brightness.dark,
-                onChanged: (on) =>
-                    library.themeMode = on ? ThemeMode.dark : ThemeMode.light,
-              ),
-              const SizedBox(height: 12),
-            ],
+          builder: (context, _) => SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const SectionTitle('Map type'),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 2, 16, 4),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: ChoiceCard(
+                          icon: Icons.map_outlined,
+                          text: 'Map',
+                          chosen: !library.satellite,
+                          onTap: () => library.satellite = false,
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: ChoiceCard(
+                          icon: Icons.satellite_alt,
+                          text: 'Satellite',
+                          chosen: library.satellite,
+                          onTap: () => library.satellite = true,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SectionTitle('Colours'),
+                ThemePicker(library: library),
+                const SectionTitle('Map details'),
+                SwitchListTile(
+                  secondary: const Icon(Icons.apartment),
+                  title: const Text('3D buildings'),
+                  subtitle: library.satellite
+                      ? const Text('Not shown on satellite images')
+                      : null,
+                  value: library.buildings3d && !library.satellite,
+                  onChanged: library.satellite
+                      ? null
+                      : (on) => library.buildings3d = on,
+                ),
+                SwitchListTile(
+                  secondary: const Icon(Icons.traffic),
+                  title: const Text('Live traffic'),
+                  value: library.showTraffic,
+                  onChanged: (on) => library.showTraffic = on,
+                ),
+                SwitchListTile(
+                  secondary: const Icon(Icons.storefront),
+                  title: const Text('Places on the map'),
+                  value: library.showPlaces,
+                  onChanged: (on) => library.showPlaces = on,
+                ),
+                SwitchListTile(
+                  secondary: const Icon(Icons.dark_mode_outlined),
+                  title: const Text('Night map'),
+                  value: Theme.of(context).brightness == Brightness.dark,
+                  onChanged: (on) =>
+                      library.themeMode = on ? ThemeMode.dark : ThemeMode.light,
+                ),
+                const SizedBox(height: 12),
+              ],
+            ),
           ),
         ),
       ),

@@ -1,23 +1,25 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../color_theme.dart';
+
 const accentBlue = Color(0xFF1F6BFF);
 const accentGreen = Color(0xFF1FA85A);
 const pinRed = Color(0xFFF5325B);
 
-ThemeData buildTheme(Brightness brightness) {
+ThemeData buildTheme(
+  Brightness brightness, [
+  ColorTheme theme = ColorTheme.blue,
+]) {
   final dark = brightness == Brightness.dark;
-  final scheme =
-      ColorScheme.fromSeed(
-        seedColor: accentBlue,
-        brightness: brightness,
-      ).copyWith(
-        primary: dark ? const Color(0xFF5B95FF) : accentBlue,
+  final panels = theme.panels(night: dark);
+  final accent = Color(panels.accent);
+  final scheme = ColorScheme.fromSeed(seedColor: accent, brightness: brightness)
+      .copyWith(
+        primary: accent,
         onPrimary: Colors.white,
-        surface: dark ? const Color(0xFF1B1D21) : const Color(0xFFDCE2E9),
+        surface: Color(panels.surface),
         // Search field, chips and cards on a panel.
-        surfaceContainer: dark
-            ? const Color(0xFF2A2D33)
-            : const Color(0xFFEBEFF4),
+        surfaceContainer: Color(panels.container),
         onSurface: dark ? const Color(0xFFECEEF2) : const Color(0xFF191B1F),
         onSurfaceVariant: dark
             ? const Color(0xFFA2A8B3)
@@ -26,6 +28,7 @@ ThemeData buildTheme(Brightness brightness) {
   return ThemeData(
     colorScheme: scheme,
     scaffoldBackgroundColor: scheme.surface,
+    bottomSheetTheme: BottomSheetThemeData(backgroundColor: scheme.surface),
     splashFactory: InkSparkle.splashFactory,
     dividerColor: scheme.onSurface.withValues(alpha: 0.08),
   );

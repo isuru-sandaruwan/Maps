@@ -1,7 +1,10 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../models/category.dart';
+import '../color_theme.dart';
+import '../map_style.dart';
 import '../models/place.dart';
+import '../services/library.dart';
 import 'open_link.dart';
 
 /// A round floating button on the map.
@@ -54,7 +57,10 @@ class MapButton extends StatelessWidget {
 
 /// The credit that the map data's licence asks for.
 class MapCredit extends StatelessWidget {
-  const MapCredit({super.key});
+  const MapCredit({super.key, this.satellite = false});
+
+  /// Whether satellite images are on the map, which have their own makers.
+  final bool satellite;
 
   @override
   Widget build(BuildContext context) => GestureDetector(
@@ -66,12 +72,197 @@ class MapCredit extends StatelessWidget {
         color: Theme.of(context).colorScheme.surface.withValues(alpha: 0.75),
         borderRadius: BorderRadius.circular(6),
       ),
-      child: const Text(
-        '© OpenStreetMap, OpenMapTiles, Mapbox',
-        style: TextStyle(fontSize: 10),
+      child: Text(
+        '© OpenStreetMap, OpenMapTiles, Mapbox${satellite ? ', Maxar' : ''}',
+        style: const TextStyle(fontSize: 10),
       ),
     ),
   );
+}
+
+/// One of a few large choices next to each other.
+class ChoiceCard extends StatelessWidget {
+  const ChoiceCard({
+    super.key,
+    required this.icon,
+    required this.text,
+    required this.chosen,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final String text;
+  final bool chosen;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    final color = chosen ? colors.primary : colors.onSurface;
+    return Semantics(
+      selected: chosen,
+      button: true,
+      child: Material(
+        color: chosen
+            ? colors.primary.withValues(alpha: 0.12)
+            : colors.surfaceContainer,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(16),
+          side: BorderSide(
+            color: chosen ? colors.primary : Colors.transparent,
+            width: 2,
+          ),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 14),
+            child: Column(
+              children: [
+                Icon(icon, size: 28, color: color),
+                const SizedBox(height: 6),
+                Text(
+                  text,
+                  style: TextStyle(fontWeight: FontWeight.w600, color: color),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// The colour themes, each as a small picture of its map.
+class ThemePicker extends StatelessWidget {
+  const ThemePicker({super.key, required this.library});
+
+  final Library library;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.symmetric(horizontal: 12),
+    child: Column(
+      children: [
+        for (var i = 0; i < ColorTheme.values.length; i += 4)
+          Row(
+            children: [
+              for (final theme in ColorTheme.values.skip(i).take(4))
+                Expanded(
+                  child: _ThemeSwatch(
+                    theme: theme,
+                    chosen: theme == library.colorTheme,
+                    onTap: () => library.colorTheme = theme,
+                  ),
+                ),
+            ],
+          ),
+      ],
+    ),
+  );
+}
+
+class _ThemeSwatch extends StatelessWidget {
+  const _ThemeSwatch({
+    required this.theme,
+    required this.chosen,
+    required this.onTap,
+  });
+
+  final ColorTheme theme;
+  final bool chosen;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    final night = colors.brightness == Brightness.dark;
+    final accent = Color(theme.panels(night: night).accent);
+    return Semantics(
+      selected: chosen,
+      button: true,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(16),
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.all(6),
+          child: Column(
+            children: [
+              Container(
+                width: 58,
+                height: 58,
+                padding: const EdgeInsets.all(3),
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(17),
+                  border: Border.all(
+                    color: chosen ? colors.primary : Colors.transparent,
+                    width: 2.5,
+                  ),
+                ),
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(12),
+                  child: CustomPaint(
+                    painter: _TinyMap(theme.map(night: night), accent),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                theme.label,
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: chosen ? FontWeight.w700 : FontWeight.w400,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Land, a park, water, two roads and a dot in the theme's main colour.
+class _TinyMap extends CustomPainter {
+  const _TinyMap(this.map, this.accent);
+
+  final MapPalette map;
+  final Color accent;
+
+  static Color _color(String hex) =>
+      Color(0xFF000000 | int.parse(hex.substring(1), radix: 16));
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final w = size.width, h = size.height;
+    void line(Offset a, Offset b, String color, double width) =>
+        canvas.drawLine(
+          a,
+          b,
+          Paint()
+            ..color = _color(color)
+            ..strokeWidth = width,
+        );
+    canvas
+      ..drawRect(Offset.zero & size, Paint()..color = _color(map.land))
+      ..drawRect(
+        Rect.fromLTWH(0, 0, w * 0.42, h * 0.4),
+        Paint()..color = _color(map.green),
+      )
+      ..drawCircle(Offset(w, h), w * 0.48, Paint()..color = _color(map.water));
+    line(Offset(0, h * 0.72), Offset(w, h * 0.2), map.roadCasing, 8);
+    line(Offset(0, h * 0.72), Offset(w, h * 0.2), map.road, 6);
+    line(Offset(w * 0.3, 0), Offset(w * 0.62, h), map.mainRoadCasing, 7);
+    line(Offset(w * 0.3, 0), Offset(w * 0.62, h), map.mainRoad, 5);
+    canvas
+      ..drawCircle(Offset(w / 2, h / 2), 9, Paint()..color = Colors.white)
+      ..drawCircle(Offset(w / 2, h / 2), 7, Paint()..color = accent);
+  }
+
+  @override
+  bool shouldRepaint(_TinyMap old) => old.map != map || old.accent != accent;
 }
 
 class SectionTitle extends StatelessWidget {

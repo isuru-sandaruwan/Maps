@@ -25,6 +25,35 @@ class MapPalette {
   final String mainRoad, mainRoadCasing, rail;
   final String text, minorText, waterText, halo;
 
+  MapPalette copyWith({
+    String? land,
+    String? built,
+    String? green,
+    String? water,
+    String? building,
+    String? road,
+    String? roadCasing,
+    String? mainRoad,
+    String? mainRoadCasing,
+    String? rail,
+    String? waterText,
+  }) => MapPalette(
+    land: land ?? this.land,
+    built: built ?? this.built,
+    green: green ?? this.green,
+    water: water ?? this.water,
+    building: building ?? this.building,
+    road: road ?? this.road,
+    roadCasing: roadCasing ?? this.roadCasing,
+    mainRoad: mainRoad ?? this.mainRoad,
+    mainRoadCasing: mainRoadCasing ?? this.mainRoadCasing,
+    rail: rail ?? this.rail,
+    text: text,
+    minorText: minorText,
+    waterText: waterText ?? this.waterText,
+    halo: halo,
+  );
+
   static const day = MapPalette(
     land: '#d9dfe6',
     built: '#d2d9e1',
@@ -58,19 +87,45 @@ class MapPalette {
     waterText: '#5b8db8',
     halo: '#15181d',
   );
+
+  /// For what is drawn over satellite images: light, with dark edges.
+  static const satellite = MapPalette(
+    land: '#16242e',
+    built: '#16242e',
+    green: '#16242e',
+    water: '#16242e',
+    building: '#16242e',
+    road: '#ffffff',
+    roadCasing: '#16242e',
+    mainRoad: '#ffdf8f',
+    mainRoadCasing: '#16242e',
+    rail: '#e3e7ed',
+    text: '#ffffff',
+    minorText: '#f0f3f7',
+    waterText: '#cfe8ff',
+    halo: '#11161c',
+  );
 }
 
 /// Layer whose features are places a person can tap.
 const poiLayerId = 'poi';
 
 /// Builds the map style as JSON, for vector tiles in the OpenMapTiles layout.
+///
+/// With [satellite], images of the ground take the place of the drawn land and
+/// buildings, and roads are thin and see-through. Otherwise [palette] can give
+/// the map other colours than the usual ones.
 String buildMapStyle({
   required bool night,
   bool buildings3d = true,
   bool showPlaces = true,
   bool showTraffic = false,
+  bool satellite = false,
+  MapPalette? palette,
 }) {
-  final c = night ? MapPalette.night : MapPalette.day;
+  final c = satellite
+      ? MapPalette.satellite
+      : palette ?? (night ? MapPalette.night : MapPalette.day);
   const name = [
     'coalesce',
     ['get', 'name:en'],
@@ -142,7 +197,7 @@ String buildMapStyle({
     List<num> width, {
     bool main = false,
   }) => [
-    for (final casing in [true, false])
+    for (final casing in [if (!satellite) true, false])
       layer(
         casing ? '$id-casing' : id,
         'line',
@@ -156,8 +211,13 @@ String buildMapStyle({
               : (main ? c.mainRoad : c.road),
           'line-width': byZoom([
             for (final (i, v) in width.indexed)
-              i.isOdd && casing ? v + (v < 2 ? 0.8 : 2) : v,
+              i.isOdd && casing
+                  ? v + (v < 2 ? 0.8 : 2)
+                  : i.isOdd && satellite
+                  ? v * 0.5
+                  : v,
           ]),
+          if (satellite) 'line-opacity': main ? 0.7 : 0.5,
         },
       ),
   ];
@@ -192,7 +252,7 @@ String buildMapStyle({
 
   return jsonEncode({
     'version': 8,
-    'name': night ? 'Night' : 'Day',
+    'name': '${satellite ? 'Satellite ' : ''}${night ? 'Night' : 'Day'}',
     'glyphs': Config.glyphsUrl,
     'sources': {
       'map': {
@@ -200,6 +260,12 @@ String buildMapStyle({
         'url': Config.tilesUrl,
         'attribution': '© OpenMapTiles © OpenStreetMap contributors',
       },
+      if (satellite)
+        'satellite': {
+          'type': 'raster',
+          'url': 'mapbox://mapbox.satellite',
+          'tileSize': 256,
+        },
       if (showTraffic)
         'traffic': {
           'type': 'vector',
@@ -212,47 +278,62 @@ String buildMapStyle({
         'type': 'background',
         'paint': {'background-color': c.land},
       },
-      layer(
-        'built',
-        'fill',
-        'landuse',
-        filter: isClass(['residential', 'commercial', 'industrial', 'retail']),
-        paint: {'fill-color': c.built},
-      ),
-      layer(
-        'landcover',
-        'fill',
-        'landcover',
-        filter: isClass(['wood', 'grass', 'wetland']),
-        paint: {'fill-color': c.green, 'fill-opacity': 0.7},
-      ),
-      layer(
-        'park',
-        'fill',
-        'park',
-        paint: {'fill-color': c.green, 'fill-opacity': 0.7},
-      ),
-      layer('water', 'fill', 'water', paint: {'fill-color': c.water}),
-      layer(
-        'waterway',
-        'line',
-        'waterway',
-        paint: {
-          'line-color': c.water,
-          'line-width': byZoom([8, 0.5, 18, 8]),
+      if (satellite)
+        {
+          'id': 'satellite',
+          'type': 'raster',
+          'source': 'satellite',
+          // Bright images would dazzle a driver at night.
+          'paint': {'raster-brightness-max': night ? 0.6 : 1},
         },
-      ),
-      layer(
-        'runway',
-        'line',
-        'aeroway',
-        minzoom: 11,
-        paint: {
-          'line-color': c.road,
-          'line-width': byZoom([11, 1, 16, 20]),
-        },
-      ),
-      if (!buildings3d)
+      if (!satellite) ...[
+        layer(
+          'built',
+          'fill',
+          'landuse',
+          filter: isClass([
+            'residential',
+            'commercial',
+            'industrial',
+            'retail',
+          ]),
+          paint: {'fill-color': c.built},
+        ),
+        layer(
+          'landcover',
+          'fill',
+          'landcover',
+          filter: isClass(['wood', 'grass', 'wetland']),
+          paint: {'fill-color': c.green, 'fill-opacity': 0.7},
+        ),
+        layer(
+          'park',
+          'fill',
+          'park',
+          paint: {'fill-color': c.green, 'fill-opacity': 0.7},
+        ),
+        layer('water', 'fill', 'water', paint: {'fill-color': c.water}),
+        layer(
+          'waterway',
+          'line',
+          'waterway',
+          paint: {
+            'line-color': c.water,
+            'line-width': byZoom([8, 0.5, 18, 8]),
+          },
+        ),
+        layer(
+          'runway',
+          'line',
+          'aeroway',
+          minzoom: 11,
+          paint: {
+            'line-color': c.road,
+            'line-width': byZoom([11, 1, 16, 20]),
+          },
+        ),
+      ],
+      if (!buildings3d && !satellite)
         layer(
           'building',
           'fill',
@@ -286,6 +367,7 @@ String buildMapStyle({
           'line-color': c.rail,
           'line-width': 1.6,
           'line-dasharray': [4, 2],
+          if (satellite) 'line-opacity': 0.5,
         },
       ),
       layer(
@@ -299,7 +381,7 @@ String buildMapStyle({
         ],
         paint: {'line-color': c.minorText, 'line-width': 1},
       ),
-      if (buildings3d)
+      if (buildings3d && !satellite)
         layer(
           'building-3d',
           'fill-extrusion',

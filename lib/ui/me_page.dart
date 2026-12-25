@@ -58,6 +58,8 @@ class MePage extends StatelessWidget {
           onSelectionChanged: (s) => library.themeMode = s.first,
         ),
       ),
+      const SizedBox(height: 14),
+      ThemePicker(library: library),
       const SizedBox(height: 8),
       ListTile(
         contentPadding: const EdgeInsets.symmetric(horizontal: 20),
@@ -80,7 +82,8 @@ class MePage extends StatelessWidget {
               'Open Database Licence: openstreetmap.org/copyright\n'
               'Map tiles © OpenMapTiles, served by OpenFreeMap.\n'
               'Search by Photon. Nearby places by Overpass API.\n'
-              'Map engine, routes and live traffic © Mapbox.',
+              'Map engine, routes and live traffic © Mapbox.\n'
+              'Satellite images © Mapbox, © Maxar.',
         ),
       ),
     ],

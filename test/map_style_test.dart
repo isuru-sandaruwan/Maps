@@ -25,4 +25,24 @@ void main() {
     expect(busy.indexOf('traffic'), greaterThan(busy.indexOf('road-motorway')));
     expect(busy.indexOf('traffic'), lessThan(busy.indexOf('road-name')));
   });
+
+  test('satellite images lie under roads, traffic and names', () {
+    for (final night in [true, false]) {
+      final style = jsonDecode(
+        buildMapStyle(night: night, showTraffic: true, satellite: true),
+      ) as Map;
+      final ids = [
+        for (final l in style['layers'] as List) (l as Map)['id'] as String,
+      ];
+      expect(ids.toSet(), hasLength(ids.length));
+      expect(ids.take(2), ['background', 'satellite']);
+      // Nothing may cover the images, and routes go below the road names.
+      expect(ids, isNot(contains('landcover')));
+      expect(ids, isNot(contains('water')));
+      expect(ids, isNot(contains('building-3d')));
+      expect(ids, containsAll(['road-minor', 'traffic', 'road-name', 'city']));
+      expect(style['sources'], contains('satellite'));
+    }
+    expect(buildMapStyle(night: false), isNot(contains('satellite')));
+  });
 }

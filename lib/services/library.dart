@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart' show ThemeMode;
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../color_theme.dart';
 import '../models/place.dart';
 
 /// What the person keeps on this phone: saved places, Home, Work, recent
@@ -71,10 +72,25 @@ class Library extends ChangeNotifier {
     notifyListeners();
   }
 
+  ColorTheme get colorTheme =>
+      ColorTheme.values.asNameMap()[_prefs.getString('colorTheme')] ??
+      ColorTheme.blue;
+  set colorTheme(ColorTheme theme) {
+    _prefs.setString('colorTheme', theme.name);
+    notifyListeners();
+  }
+
   /// The person's own Mapbox key, or empty.
   String get mapboxKey => _prefs.getString('mapboxKey') ?? '';
   set mapboxKey(String key) {
     _prefs.setString('mapboxKey', key);
+    notifyListeners();
+  }
+
+  /// Satellite images in place of the drawn map.
+  bool get satellite => _prefs.getBool('satellite') ?? false;
+  set satellite(bool on) {
+    _prefs.setBool('satellite', on);
     notifyListeners();
   }
 

@@ -18,6 +18,8 @@ class NavigationView extends StatelessWidget {
     required this.onFollow,
     required this.onOverview,
     required this.onTilt,
+    this.onLayers,
+    this.satellite = false,
     required this.onExit,
     required this.onStops,
   });
@@ -33,6 +35,8 @@ class NavigationView extends StatelessWidget {
   final VoidCallback onFollow;
   final VoidCallback onOverview;
   final VoidCallback onTilt;
+  final VoidCallback? onLayers;
+  final bool satellite;
   final VoidCallback onExit;
   final VoidCallback onStops;
 
@@ -86,6 +90,14 @@ class NavigationView extends StatelessWidget {
             bottom: inset.bottom + panelHeight + 14,
             child: Column(
               children: [
+                if (onLayers case final onLayers?) ...[
+                  MapButton(
+                    icon: Icons.layers_outlined,
+                    tooltip: 'Map layers',
+                    onPressed: onLayers,
+                  ),
+                  const SizedBox(height: 10),
+                ],
                 MapButton(
                   icon: session.muted ? Icons.volume_off : Icons.volume_up,
                   tooltip: session.muted ? 'Turn voice on' : 'Turn voice off',
@@ -111,7 +123,7 @@ class NavigationView extends StatelessWidget {
             Positioned(
               right: 14 + (48 - TripProgressBar.width) / 2,
               top: inset.top + 264,
-              bottom: inset.bottom + panelHeight + 192,
+              bottom: inset.bottom + panelHeight + 250,
               width: TripProgressBar.width,
               child: LayoutBuilder(
                 builder: (context, box) => box.maxHeight < 90
@@ -132,7 +144,7 @@ class NavigationView extends StatelessWidget {
           Positioned(
             left: 14,
             bottom: inset.bottom + panelHeight + 8,
-            child: const MapCredit(),
+            child: MapCredit(satellite: satellite),
           ),
           if (!following && !session.arrived)
             Positioned(
